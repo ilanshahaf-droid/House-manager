@@ -4228,12 +4228,19 @@ function openShopAddBar(){
       </div>`;
     document.body.appendChild(bar);
     wireShopToolbar();
-    bar.querySelector('#slAddClose').onclick = closeShopAddBar;
+    const x = bar.querySelector('#slAddClose');
+    x.onpointerdown = (e)=> e.preventDefault();
+    x.onclick = closeShopAddBar;
   }
   document.body.classList.add('sl-adding');
   const inp = document.getElementById('shopAddInput');
   if(inp) inp.focus();
 }
+document.addEventListener('pointerdown', (e)=>{
+  if(e.target.closest && e.target.closest('#slAddBar')) return;
+  document.body.dataset.recentTap = '1';
+  setTimeout(()=>{ delete document.body.dataset.recentTap; }, 400);
+}, true);
 function closeShopAddBar(){
   const bar = document.getElementById('slAddBar');
   if(bar) bar.remove();
@@ -4443,12 +4450,31 @@ function wireShopToolbar(){
     }
   };
   const btn = document.getElementById('shopAddBtn');
-  if(btn) btn.onclick = ()=>{ add(); const i = document.getElementById('shopAddInput'); if(i) i.focus(); };
+  if(btn){
+    // On phones, tapping the button used to blur the field first: the keyboard closed, the bar jumped down
+    // mid-tap and the tap never became a click — so typed (non-suggested) items weren't added.
+    // Keeping the focus on the field keeps the layout still; the add happens on the tap itself.
+    btn.onpointerdown = (e)=>{ e.preventDefault(); };
+    btn.onmousedown = (e)=>{ e.preventDefault(); };
+    btn.onclick = ()=>{ add(); const i = document.getElementById('shopAddInput'); if(i) i.focus(); };
+  }
+  const isEnter = (e)=> e.key === 'Enter' || e.keyCode === 13;
   const input = document.getElementById('shopAddInput');
   if(input && input.dataset.wired) return;
   if(input) input.dataset.wired = '1';
   if(input){
-    input.addEventListener('keydown', e=>{ if(e.key==='Enter') add(); });
+    // Android keyboards often report Enter/"done" as keyCode 229 on keydown while a word is being composed,
+    // so also listen on keyup and when the keyboard's "done" closes the field.
+    input.addEventListener('keydown', e=>{ if(isEnter(e)){ e.preventDefault(); add(); } });
+    input.addEventListener('keyup', e=>{ if(isEnter(e)) add(); });
+    input.addEventListener('change', ()=>{
+      setTimeout(()=>{                                         // "done" on the keyboard: commit what was typed
+        const a = document.activeElement;
+        if(a && a !== document.body) return;                   // focus moved somewhere on purpose — not "done"
+        if(document.body.dataset.recentTap === '1') return;    // the user tapped elsewhere on the page
+        if(document.getElementById('slAddBar') && norm(input.value)) add();
+      }, 0);
+    });
     input.addEventListener('input', e=>{
       renderAutocomplete('shopAutocomplete', e.target.value, (name)=>{
         input.value = name;
@@ -4457,7 +4483,10 @@ function wireShopToolbar(){
     });
   }
   const qtyInput = document.getElementById('shopAddQty');
-  if(qtyInput) qtyInput.addEventListener('keydown', e=>{ if(e.key==='Enter') add(); });
+  if(qtyInput){
+    qtyInput.addEventListener('keydown', e=>{ if(isEnter(e)){ e.preventDefault(); add(); } });
+    qtyInput.addEventListener('keyup', e=>{ if(isEnter(e)) add(); });
+  }
 }
 
 function importShoppingList(){
