@@ -4241,6 +4241,7 @@ document.addEventListener('pointerdown', (e)=>{
   document.body.dataset.recentTap = '1';
   setTimeout(()=>{ delete document.body.dataset.recentTap; }, 400);
 }, true);
+const APP_VERSION = 'v54';
 function closeShopAddBar(){
   const bar = document.getElementById('slAddBar');
   if(bar) bar.remove();
@@ -4454,9 +4455,12 @@ function wireShopToolbar(){
     // On phones, tapping the button used to blur the field first: the keyboard closed, the bar jumped down
     // mid-tap and the tap never became a click — so typed (non-suggested) items weren't added.
     // Keeping the focus on the field keeps the layout still; the add happens on the tap itself.
-    btn.onpointerdown = (e)=>{ e.preventDefault(); };
+    // The add happens on the touch itself (pointerdown), before anything can move under the finger.
+    let lastDownAdd = 0;
+    const tapAdd = (e)=>{ e.preventDefault(); lastDownAdd = Date.now(); add(); const i = document.getElementById('shopAddInput'); if(i && document.activeElement === i) i.focus(); };
+    btn.onpointerdown = tapAdd;
     btn.onmousedown = (e)=>{ e.preventDefault(); };
-    btn.onclick = ()=>{ add(); const i = document.getElementById('shopAddInput'); if(i) i.focus(); };
+    btn.onclick = (e)=>{ if(Date.now() - lastDownAdd < 800) return; add(); };   // keyboard/accessibility clicks
   }
   const isEnter = (e)=> e.key === 'Enter' || e.keyCode === 13;
   const input = document.getElementById('shopAddInput');
@@ -4467,13 +4471,16 @@ function wireShopToolbar(){
     // so also listen on keyup and when the keyboard's "done" closes the field.
     input.addEventListener('keydown', e=>{ if(isEnter(e)){ e.preventDefault(); add(); } });
     input.addEventListener('keyup', e=>{ if(isEnter(e)) add(); });
-    input.addEventListener('change', ()=>{
-      setTimeout(()=>{                                         // "done" on the keyboard: commit what was typed
+    // "done"/✓ on the keyboard closes it and blurs the field without a usable Enter on some keyboards
+    // (e.g. Samsung) — commit what was typed. Read the value a moment later: some keyboards commit the
+    // word being composed only after the blur.
+    input.addEventListener('blur', ()=>{
+      setTimeout(()=>{
         const a = document.activeElement;
-        if(a && a !== document.body) return;                   // focus moved somewhere on purpose — not "done"
+        if(a && a !== document.body && a !== input) return;    // focus moved somewhere on purpose — not "done"
         if(document.body.dataset.recentTap === '1') return;    // the user tapped elsewhere on the page
         if(document.getElementById('slAddBar') && norm(input.value)) add();
-      }, 0);
+      }, 120);
     });
     input.addEventListener('input', e=>{
       renderAutocomplete('shopAutocomplete', e.target.value, (name)=>{
@@ -6679,3 +6686,14 @@ if('serviceWorker' in navigator){
   });
 }
 
+
+// small version label at the bottom of the settings tab — handy to confirm a phone got the latest update
+(function(){
+  const t = document.getElementById('tab-settings');
+  if(!t || document.getElementById('appVersionLabel')) return;
+  const d = document.createElement('div');
+  d.id = 'appVersionLabel';
+  d.style.cssText = 'text-align:center;opacity:.55;font-size:12px;margin:18px 0 8px;';
+  d.textContent = 'גרסה ' + APP_VERSION;
+  t.appendChild(d);
+})();
