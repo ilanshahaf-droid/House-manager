@@ -143,7 +143,9 @@ const SUPABASE_URL = 'https://pznpibrlcbjpcoxagxns.supabase.co';
 const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB6bnBpYnJsY2JqcGNveGFneG5zIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODY5NjEzMjUsImV4cCI6MjEwMjUzNzMyNX0.dvfKlGyI1U_E7G5POQJkLn28gky7cTyJbQqT3Mie_YU';
 
 // ——— Account system (Supabase Auth) — email/password login, cross-device sync, and sharing with other accounts ———
-const sbClient = window.supabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY) : null;
+// No cross-tab browser lock for the login: on Android a frozen background page (e.g. the quick-add page)
+// could keep holding it, and then every server call waited forever.
+const sbClient = window.supabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { lock: async (name, acquireTimeout, fn) => await fn() } }) : null;
 let currentUser = null;
 let activeShoppingRowId = localStorage.getItem('active_shopping_row') || null;
 let activeRecipesRowId = localStorage.getItem('active_recipes_row') || null;
@@ -542,15 +544,17 @@ async function loadAccountData(){
   // A failed read (offline, expired login, server hiccup) must never look like "you have no lists":
   // that used to show only the open list — and could even create a new empty-history row.
   if(prefetched.some(r=>r === null)){
+    if(!accountSyncProblem){ accountSyncProblem = true; renderAccountBox(); }
     if(!loadAccountData._retries) loadAccountData._retries = 0;
     if(loadAccountData._retries++ < 6){
-      try{ await sbClient.auth.refreshSession(); }catch(e){}
+      await withTimeout(sbClient.auth.refreshSession(), 5000, null);
       setTimeout(()=>{ loadAccountData().catch(()=>{}); }, Math.min(2000 * loadAccountData._retries, 10000));
     }
     if(activeTab === 'shopping') renderShoppingPanel();
     return;
   }
   loadAccountData._retries = 0;
+  if(accountSyncProblem){ accountSyncProblem = false; setTimeout(renderAccountBox, 0); }
   const prefetchedByKind = {};
   HOUSEHOLD_KINDS.forEach((k,i)=>{ prefetchedByKind[k] = prefetched[i]; });
   const hid = myHousehold ? myHousehold.id : null;
@@ -1044,6 +1048,7 @@ function renderAccountBox(){
         <span class="sync-status">✓ מחוברים כ-<b>${escHtml(currentUser.email)}</b></span>
         <button id="acctLogoutBtn">התנתקות</button>
       </div>
+      ${accountSyncProblem ? `<div class="cam-status" style="color:#b3402a;">⚠️ אין כרגע חיבור לשרת — מוצגות הרשימות שנשמרו במכשיר. מנסים שוב אוטומטית; אם זה נמשך, התנתקו והתחברו מחדש.</div>` : ''}
       <div class="acct-picker">
         <div class="settings-hint" style="font-weight:700;margin-bottom:4px;">שיתוף רשימות קניות</div>
         <p class="settings-hint" style="margin:0;">כל רשימה משותפת בנפרד, לפי אימייל: בלשונית הקניות לוחצים ⋮ ליד הרשימה ← "עם מי הרשימה משותפת". המתכונים והמקרר שלכם נשמרים בחשבון ומסונכרנים בין המכשירים שלכם בלבד.</p>
@@ -1140,18 +1145,33 @@ async function refreshDisplayPrefs(){
 }
 document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState === 'visible') refreshDisplayPrefs(); });
 
+// resolves to `fallback` if the promise takes longer than ms — nothing at start-up may wait forever
+function withTimeout(promise, ms, fallback){
+  return Promise.race([Promise.resolve(promise).catch(()=>fallback), new Promise(r=>setTimeout(()=>r(fallback), ms))]);
+}
+// the signed-in user as last saved on this device (used only if asking for the session hangs)
+function storedSessionUser(){
+  try{
+    const k = Object.keys(localStorage).find(k=>/^sb-.*-auth-token$/.test(k));
+    const v = k && JSON.parse(localStorage.getItem(k));
+    return (v && (v.user || (v.currentSession && v.currentSession.user))) || null;
+  }catch(e){ return null; }
+}
+let accountSyncProblem = false;
 async function initAccount(){
   if(!sbClient) return;
   pendingOAuthError = takeOAuthError();
   // getSession() also finishes a Google sign-in: it reads the login details Google sent back in the address.
-  const { data:{ session } } = await sbClient.auth.getSession();
-  currentUser = session ? session.user : null;
+  const sres = await withTimeout(sbClient.auth.getSession(), 8000, null);
+  const session = sres && sres.data ? sres.data.session : null;
+  currentUser = session ? session.user : (sres ? null : storedSessionUser());
   let cameFromGoogle = false;
   try{ cameFromGoogle = sessionStorage.getItem('oauth_pending') === '1'; sessionStorage.removeItem('oauth_pending'); }catch(e){}
   if(currentUser){
     applyDisplayPrefsFromUser(currentUser); refreshDisplayPrefs();
     if(restoreListsOverviewCache() && activeTab === 'shopping') renderShoppingPanel();
-    await loadAccountData();
+    renderAccountBox();                                   // show who is signed in right away
+    await withTimeout(loadAccountData(), 15000, null);     // keeps loading in the background if slow
     openListFromUrl();
     openPendingShortcut();
   } else {
@@ -4263,7 +4283,7 @@ document.addEventListener('pointerdown', (e)=>{
   document.body.dataset.recentTap = '1';
   setTimeout(()=>{ delete document.body.dataset.recentTap; }, 400);
 }, true);
-const APP_VERSION = 'v55';
+const APP_VERSION = 'v56';
 function closeShopAddBar(){
   const bar = document.getElementById('slAddBar');
   if(bar) bar.remove();
