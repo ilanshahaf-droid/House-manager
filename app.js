@@ -897,7 +897,7 @@ async function renderSharedList(containerId, rowId, force){
   paintSharedList(containerId, rowId);
 }
 async function doLogout(){
-  try{ await disablePush(); }catch(e){}
+  try{ await disablePush(true); }catch(e){}     // sign-out: unregister from this account, keep the device's choice
   await sbClient.auth.signOut();
   subscribeShoppingRealtime(null);
   currentUser = null;
@@ -6241,7 +6241,7 @@ function flushAddedNotices(){
   if(!lines.length) return;
   if(document.visibilityState === 'visible'){
     showAddedToast(lines.join('\n'));
-  } else if(localStorage.getItem('push_enabled') !== '1' && localStorage.getItem('added_notify_system') === '1' && 'Notification' in window && Notification.permission === 'granted'){
+  } else if(!pushWanted() && localStorage.getItem('added_notify_system') === '1' && 'Notification' in window && Notification.permission === 'granted'){
     showSystemNotification('רשימת הקניות עודכנה', lines.join('\n'));
   }
 }
@@ -6458,27 +6458,51 @@ async function enablePush(setStatus){
   localStorage.setItem('push_enabled', '1');
   return true;
 }
-async function disablePush(){
+// The user's choice ("push_wanted") is only changed by the toggle itself — never by an update, a slow
+// service worker or a dropped subscription. Those just trigger a silent re-registration.
+function pushWanted(){
+  const w = localStorage.getItem('push_wanted');
+  if(w === null && localStorage.getItem('push_enabled') === '1') localStorage.setItem('push_wanted', '1');   // migrate
+  return localStorage.getItem('push_wanted') === '1';
+}
+async function disablePush(keepWish){
+  if(!keepWish) localStorage.setItem('push_wanted', '0');
   localStorage.setItem('push_enabled', '0');
   try{
     const reg = await getPushRegistration();
     const sub = reg && await reg.pushManager.getSubscription();
     if(sub){
       if(currentUser && sbClient) await sbClient.rpc('unregister_push_subscription', { p_endpoint: sub.endpoint });
-      await sub.unsubscribe();
+      if(!keepWish) await sub.unsubscribe();
     }
   }catch(e){}
 }
-// Keeps this device's registration pointing at the signed-in user (and notices if the browser dropped it).
+// Keeps this device registered for the signed-in user as long as the user wants push — re-subscribing
+// silently after an app update, a browser that dropped the subscription, or a slow start.
+let pushRefreshTries = 0;
 async function refreshPushRegistration(){
-  if(localStorage.getItem('push_enabled') !== '1' || !pushSupported() || !currentUser || !sbClient) return;
-  if(Notification.permission !== 'granted'){ localStorage.setItem('push_enabled', '0'); return; }
+  if(!pushWanted() || !pushSupported() || !currentUser || !sbClient) return;
+  if(Notification.permission !== 'granted') return;            // keep the wish; it resumes once permission is back
   try{
     const reg = await getPushRegistration();
-    const sub = reg && await reg.pushManager.getSubscription();
-    if(sub) await sbClient.rpc('register_push_subscription', pushRegisterArgs(sub));
-    else localStorage.setItem('push_enabled', '0');
-  }catch(e){}
+    if(!reg){ if(pushRefreshTries++ < 5) setTimeout(refreshPushRegistration, 5000); return; }
+    const sub = await reg.pushManager.getSubscription();
+    if(sub){
+      const { data: r, error } = await sbClient.rpc('register_push_subscription', pushRegisterArgs(sub));
+      if(!error && r === 'ok') localStorage.setItem('push_enabled', '1');
+    } else {
+      await enablePush(()=>{});                                  // permission already granted: no prompt
+    }
+    pushRefreshTries = 0;
+    syncPushToggle();
+  }catch(e){ if(pushRefreshTries++ < 5) setTimeout(refreshPushRegistration, 5000); }
+}
+function syncPushToggle(){
+  const cb = document.getElementById('pushToggle');
+  if(cb) cb.checked = pushWanted() && pushSupported() && Notification.permission !== 'denied';
+  const status = document.getElementById('pushStatus');
+  if(status && pushWanted() && pushSupported() && Notification.permission === 'denied')
+    status.textContent = 'ההתראות חסומות לאתר הזה בהגדרות הדפדפן — אפשרו אותן שם והן יחזרו לפעול אוטומטית.';
 }
 function wirePushSettings(){
   const cb = document.getElementById('pushToggle');
@@ -6486,13 +6510,13 @@ function wirePushSettings(){
   const testBtn = document.getElementById('pushTestBtn');
   if(!cb) return;
   const setStatus = (t)=>{ status.textContent = t; };
-  cb.checked = localStorage.getItem('push_enabled') === '1' && pushSupported() && Notification.permission === 'granted';
+  syncPushToggle();
   if(!pushSupported()) setStatus('הדפדפן הזה לא תומך בהתראות דחיפה.');
   cb.onchange = async ()=>{
     if(cb.checked){
       setStatus('מפעילים...');
       const ok = await enablePush(setStatus);
-      if(ok) setStatus('✓ התראות דחיפה פעילות במכשיר הזה');
+      if(ok){ localStorage.setItem('push_wanted', '1'); setStatus('✓ התראות דחיפה פעילות במכשיר הזה — הבחירה נשמרת גם אחרי עדכונים'); }
       else cb.checked = false;
     } else {
       await disablePush();
@@ -6500,7 +6524,8 @@ function wirePushSettings(){
     }
   };
   testBtn.onclick = async ()=>{
-    if(localStorage.getItem('push_enabled') !== '1'){ setStatus('קודם הפעילו התראות דחיפה.'); return; }
+    if(!pushWanted()){ setStatus('קודם הפעילו התראות דחיפה.'); return; }
+    if(localStorage.getItem('push_enabled') !== '1') await refreshPushRegistration();
     setStatus('שולחים...');
     const { data, error } = await sbClient.functions.invoke('notify-shopping', { body: { action: 'test' } });
     if(error){ setStatus(await pushServerErrorText(error)); return; }
