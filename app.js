@@ -259,6 +259,15 @@ function scheduleAppStatePush(){
   appStatePushTimer = setTimeout(pushAppState, 1200);
 }
 
+// Like fetchUserDataRows, but tells a failed read (null) apart from "no rows" ([]).
+async function fetchUserDataRowsStrict(kind){
+  if(!sbClient) return null;
+  try{
+    const { data, error } = await sbClient.from('user_data').select('*').eq('kind', kind);
+    if(error){ console.error(error); return null; }
+    return data || [];
+  }catch(e){ return null; }
+}
 async function fetchUserDataRows(kind){
   if(!sbClient) return [];
   const { data, error } = await sbClient.from('user_data').select('*').eq('kind', kind);
@@ -529,7 +538,19 @@ function householdMissingKinds(){
 
 async function loadAccountData(){
   // everything is requested at once — one round-trip of waiting instead of six in a row
-  const [, ...prefetched] = await Promise.all([loadHousehold(), ...HOUSEHOLD_KINDS.map(k=>fetchUserDataRows(k))]);
+  const [, ...prefetched] = await Promise.all([loadHousehold(), ...HOUSEHOLD_KINDS.map(k=>fetchUserDataRowsStrict(k))]);
+  // A failed read (offline, expired login, server hiccup) must never look like "you have no lists":
+  // that used to show only the open list — and could even create a new empty-history row.
+  if(prefetched.some(r=>r === null)){
+    if(!loadAccountData._retries) loadAccountData._retries = 0;
+    if(loadAccountData._retries++ < 6){
+      try{ await sbClient.auth.refreshSession(); }catch(e){}
+      setTimeout(()=>{ loadAccountData().catch(()=>{}); }, Math.min(2000 * loadAccountData._retries, 10000));
+    }
+    if(activeTab === 'shopping') renderShoppingPanel();
+    return;
+  }
+  loadAccountData._retries = 0;
   const prefetchedByKind = {};
   HOUSEHOLD_KINDS.forEach((k,i)=>{ prefetchedByKind[k] = prefetched[i]; });
   const hid = myHousehold ? myHousehold.id : null;
@@ -543,7 +564,7 @@ async function loadAccountData(){
     { kind:'category_settings', set:(r)=>{ accountCategorySettingsRows = r; },  rows:()=>accountCategorySettingsRows,  active:()=>activeCategorySettingsRowId, payload:()=>collectCategorySettings(), apply:applyCategorySettingsRow }
   ];
   for(const cfg of cfgs){
-    let fetched = prefetchedByKind[cfg.kind] || await fetchUserDataRows(cfg.kind);
+    let fetched = prefetchedByKind[cfg.kind];
     if(cfg.kind === 'custom_recipes' || cfg.kind === 'app_state') fetched = fetched.filter(r=>r.owner_id === currentUser.id);   // recipes and fridge are not shared
     cfg.set(fetched);
     const rows = cfg.rows();
@@ -3495,8 +3516,9 @@ async function refreshShoppingRowsCache(force){
   if(!force && Date.now() - shoppingRowsRefreshedAt < 20000) return;
   shoppingRowsRefreshedAt = Date.now();
   try{
-    const rows = await fetchUserDataRows('shopping_lists');
-    if(!rows.length) return;
+    const rows = await fetchUserDataRowsStrict('shopping_lists');
+    if(!rows || !rows.length) return;
+    if(!accountShoppingRows.length){ loadAccountData().catch(()=>{}); return; }   // first load had failed — do it properly
     const before = JSON.stringify(accountShoppingRows.map(r=>[r.id, r.id===activeShoppingRowId ? null : r.payload]));
     accountShoppingRows = rows;
     noticeNewSharedLists();
@@ -4241,7 +4263,7 @@ document.addEventListener('pointerdown', (e)=>{
   document.body.dataset.recentTap = '1';
   setTimeout(()=>{ delete document.body.dataset.recentTap; }, 400);
 }, true);
-const APP_VERSION = 'v54';
+const APP_VERSION = 'v55';
 function closeShopAddBar(){
   const bar = document.getElementById('slAddBar');
   if(bar) bar.remove();
