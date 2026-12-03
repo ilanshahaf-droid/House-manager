@@ -145,7 +145,14 @@ const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZ
 // ——— Account system (Supabase Auth) — email/password login, cross-device sync, and sharing with other accounts ———
 // No cross-tab browser lock for the login: on Android a frozen background page (e.g. the quick-add page)
 // could keep holding it, and then every server call waited forever.
-const sbClient = window.supabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { lock: async (name, acquireTimeout, fn) => await fn() } }) : null;
+// Every server call gives up after 15s instead of hanging forever when the network swallows the request.
+function sbFetchWithTimeout(url, opts){
+  const ctrl = new AbortController();
+  const t = setTimeout(()=>ctrl.abort(), 15000);
+  if(opts && opts.signal){ if(opts.signal.aborted) ctrl.abort(); else opts.signal.addEventListener('abort', ()=>ctrl.abort()); }
+  return fetch(url, Object.assign({}, opts, { signal: ctrl.signal })).finally(()=>clearTimeout(t));
+}
+const sbClient = window.supabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { lock: async (name, acquireTimeout, fn) => await fn() }, global: { fetch: sbFetchWithTimeout } }) : null;
 let currentUser = null;
 let activeShoppingRowId = localStorage.getItem('active_shopping_row') || null;
 let activeRecipesRowId = localStorage.getItem('active_recipes_row') || null;
@@ -265,7 +272,9 @@ function scheduleAppStatePush(){
 async function fetchUserDataRowsStrict(kind){
   if(!sbClient) return null;
   try{
-    const { data, error } = await sbClient.from('user_data').select('*').eq('kind', kind);
+    const res = await withTimeout(sbClient.from('user_data').select('*').eq('kind', kind), 12000, null);
+    if(!res) return null;                                   // no answer in time
+    const { data, error } = res;
     if(error){ console.error(error); return null; }
     return data || [];
   }catch(e){ return null; }
@@ -540,7 +549,7 @@ function householdMissingKinds(){
 
 async function loadAccountData(){
   // everything is requested at once — one round-trip of waiting instead of six in a row
-  const [, ...prefetched] = await Promise.all([loadHousehold(), ...HOUSEHOLD_KINDS.map(k=>fetchUserDataRowsStrict(k))]);
+  const [, ...prefetched] = await Promise.all([withTimeout(loadHousehold(), 12000, null), ...HOUSEHOLD_KINDS.map(k=>fetchUserDataRowsStrict(k))]);
   // A failed read (offline, expired login, server hiccup) must never look like "you have no lists":
   // that used to show only the open list — and could even create a new empty-history row.
   if(prefetched.some(r=>r === null)){
@@ -601,7 +610,7 @@ async function loadAccountData(){
 function listsOverviewCacheKey(){ return currentUser ? 'lists_overview_cache_' + currentUser.id : null; }
 function saveListsOverviewCache(){
   const key = listsOverviewCacheKey();
-  if(!key) return;
+  if(!key || !accountShoppingRows.length) return;
   try{
     const emails = {};
     const shopIds = new Set(accountShoppingRows.map(r=>r.id));            // only the shopping lists' people, for the lists page
@@ -922,8 +931,12 @@ async function renderSharedList(containerId, rowId, force){
   paintSharedList(containerId, rowId);
 }
 async function doLogout(){
-  try{ await disablePush(true); }catch(e){}     // sign-out: unregister from this account, keep the device's choice
-  await sbClient.auth.signOut();
+  await withTimeout(disablePush(true), 4000, null);   // sign-out: unregister from this account, keep the device's choice
+  const out = await withTimeout(sbClient.auth.signOut(), 5000, 'timeout');
+  if(out === 'timeout' || (out && out.error)){                   // server unreachable — sign out on this device anyway
+    await withTimeout(sbClient.auth.signOut({ scope: 'local' }), 3000, null);
+    try{ Object.keys(localStorage).filter(k=>/^sb-.*-auth-token$/.test(k)).forEach(k=>localStorage.removeItem(k)); }catch(e){}
+  }
   subscribeShoppingRealtime(null);
   currentUser = null;
   shoppingBase = null; lastShoppingUpdatedAt = null; shoppingPushPending = false;
@@ -4283,7 +4296,7 @@ document.addEventListener('pointerdown', (e)=>{
   document.body.dataset.recentTap = '1';
   setTimeout(()=>{ delete document.body.dataset.recentTap; }, 400);
 }, true);
-const APP_VERSION = 'v56';
+const APP_VERSION = 'v57';
 function closeShopAddBar(){
   const bar = document.getElementById('slAddBar');
   if(bar) bar.remove();
