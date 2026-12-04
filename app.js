@@ -1147,6 +1147,12 @@ function applyDisplayPrefs(prefs){
     try{ localStorage.setItem('list_order', JSON.stringify(listOrder)); }catch(e){}
     if(typeof activeTab !== 'undefined' && activeTab === 'shopping' && showingShopOverview()) renderShoppingPanel();
   }
+  if(Array.isArray(prefs.hiddenLists) && typeof hiddenLists !== 'undefined' && JSON.stringify([...prefs.hiddenLists].sort()) !== JSON.stringify([...hiddenLists].sort())){
+    hiddenLists = new Set(prefs.hiddenLists.map(String));
+    try{ localStorage.setItem('hidden_lists', JSON.stringify([...hiddenLists])); }catch(e){}
+    if(typeof activeTab !== 'undefined' && activeTab === 'shopping' && showingShopOverview()) renderShoppingPanel();
+    if(typeof renderShopManageBox === 'function') renderShopManageBox();
+  }
   if(prefs.shortcuts && typeof prefs.shortcuts === 'object' && typeof shortcutPrefs !== 'undefined' && JSON.stringify(prefs.shortcuts) !== JSON.stringify(shortcutPrefs)){
     shortcutPrefs = prefs.shortcuts;
     try{ localStorage.setItem('shortcut_lists', JSON.stringify(shortcutPrefs)); }catch(e){}
@@ -1160,7 +1166,7 @@ function applyDisplayPrefsFromUser(user){
 async function saveDisplayPrefs(){
   if(!currentUser || !sbClient) return;
   try{
-    const { data, error } = await sbClient.auth.updateUser({ data: { display_prefs: { tabs: tabPrefs, simple: !tabPrefs.fridge, dark: isDark, cookFont, cookScale, listOrder, shortcuts: (typeof shortcutPrefs !== 'undefined' ? shortcutPrefs : undefined) } } });
+    const { data, error } = await sbClient.auth.updateUser({ data: { display_prefs: { tabs: tabPrefs, simple: !tabPrefs.fridge, dark: isDark, cookFont, cookScale, listOrder, hiddenLists: [...hiddenLists], shortcuts: (typeof shortcutPrefs !== 'undefined' ? shortcutPrefs : undefined) } } });
     if(!error && data && data.user) currentUser = data.user;
   }catch(e){ /* offline — this device keeps its setting; it will be sent next time it changes */ }
 }
@@ -3485,6 +3491,15 @@ function setListOrder(keys){
 function allListRefs(){
   return sortByListOrder(allListRefsUnordered());
 }
+// lists the user chose not to show on the lists page (settings) — kept per user, synced across devices
+let hiddenLists = (()=>{ try{ const v = JSON.parse(localStorage.getItem('hidden_lists') || '[]'); return new Set(Array.isArray(v) ? v.map(String) : []); }catch(e){ return new Set(); } })();
+function visibleListRefs(){ return allListRefs().filter(r=>!hiddenLists.has(listOrderKey(r))); }
+function setListHidden(key, hidden){
+  if(hidden) hiddenLists.add(key); else hiddenLists.delete(key);
+  try{ localStorage.setItem('hidden_lists', JSON.stringify([...hiddenLists])); }catch(e){}
+  clearTimeout(setListHidden._t); setListHidden._t = setTimeout(saveDisplayPrefs, 600);
+  if(activeTab === 'shopping' && showingShopOverview()) renderShoppingPanel();
+}
 function allListRefsUnordered(){
   if(!currentUser || !activeShoppingRowId || !accountShoppingRows.length){
     return Object.keys(shoppingLists).map(id=>({ rowId: activeShoppingRowId, listId:id, list: shoppingLists[id], row:null }));
@@ -3552,7 +3567,7 @@ function shareInfoForRow(row){
 }
 shareInfoForRow._loading = {};
 function refreshListPickers(){
-  if(typeof renderShortcutPrefs === 'function') try{ renderShortcutPrefs(); }catch(e){}
+  if(typeof renderShortcutPrefs === 'function') try{ renderShortcutPrefs(); renderShopManageBox(); }catch(e){}
   clearTimeout(refreshListPickers._t); refreshListPickers._t = setTimeout(saveListsOverviewCache, 1500);
   if(document.getElementById('shoppingPanel') && activeTab === 'shopping') renderShoppingPanel();
   if(document.getElementById('listsSheet')) openListsSheet();
@@ -4054,11 +4069,12 @@ function endOverviewDrag(cancel){
   ovDrag = null;
   ovDragJustEnded = true; setTimeout(()=>{ ovDragJustEnded = false; }, 350);   // the finger lifting is not a tap
   document.body.classList.remove('ov-dragging');
-  const refs = allListRefs();
+  const refs = visibleListRefs();
   if(!cancel && d.card.isConnected && d.to !== d.from && refs.length === d.cards.length){
     const moved = refs.splice(d.from, 1)[0];
     refs.splice(d.to, 0, moved);
-    setListOrder(refs.map(listOrderKey));
+    const hiddenKeys = allListRefs().filter(r=>hiddenLists.has(listOrderKey(r))).map(listOrderKey);
+    setListOrder(refs.map(listOrderKey).concat(hiddenKeys));
   }
   renderShoppingPanel();
 }
@@ -4067,7 +4083,8 @@ function renderShoppingOverview(el){
   if(ovDrag){ const d = ovDrag; ovDrag = null; cancelAnimationFrame(d.raf); if(d.cleanup) d.cleanup(); document.body.classList.remove('ov-dragging'); }   // the cards are being redrawn — drop a drag in progress
   syncLiveSetsIntoList();
   refreshShoppingRowsCache();
-  const cards = allListRefs().map(ref=>{
+  const hiddenN = allListRefs().length - visibleListRefs().length;
+  const cards = visibleListRefs().map(ref=>{
     const id = ref.listId, l = ref.list;
     const { total, done } = refStats(ref);
     const pct = total ? Math.round(done/total*100) : 0;
@@ -4085,6 +4102,7 @@ function renderShoppingOverview(el){
   }).join('');
   const ovHtml = `
     <div class="ov-list">${cards}</div>
+    ${hiddenN ? `<button type="button" class="ov-hidden-note" id="ovHiddenNote">${hiddenN === 1 ? 'רשימה אחת מוסתרת' : hiddenN + ' רשימות מוסתרות'} · הצגה בהגדרות</button>` : ''}
     <button type="button" class="ov-fab" id="ovNewBtn" aria-label="רשימה חדשה">+</button>`;
   if(el._ovHtml === ovHtml && el.querySelector('.ov-list')){ renderShopManageBox(); return; }
   el.innerHTML = ovHtml;
@@ -4098,6 +4116,8 @@ function renderShoppingOverview(el){
   el.querySelectorAll('.ov-share').forEach(b=>{ b.onclick = (e)=>{ e.stopPropagation(); openListPeopleSheet(b.dataset.id, b.dataset.row || null); }; });
   el.querySelectorAll('.ov-menu').forEach(b=>{ b.onclick = (e)=>{ e.stopPropagation(); openListMenu(b.dataset.id, b.dataset.row || null); }; });
   el.querySelector('#ovNewBtn').onclick = createShoppingList;
+  const hn = el.querySelector('#ovHiddenNote');
+  if(hn) hn.onclick = openShopListsSettings;
   renderShopManageBox();
 }
 
@@ -4322,7 +4342,7 @@ document.addEventListener('pointerdown', (e)=>{
   document.body.dataset.recentTap = '1';
   setTimeout(()=>{ delete document.body.dataset.recentTap; }, 400);
 }, true);
-const APP_VERSION = 'v58';
+const APP_VERSION = 'v59';
 function closeShopAddBar(){
   const bar = document.getElementById('slAddBar');
   if(bar) bar.remove();
@@ -4507,7 +4527,33 @@ function saveShoppingListForLater(){
 // The per-list tools (import, empty, previous versions) now live in the list's own ⌄ menu.
 function renderShopManageBox(){
   const el = document.getElementById('shoppingManageBox');
-  if(el) el.innerHTML = '';
+  if(!el) return;
+  const refs = allListRefs();
+  if(!refs.length){ el.innerHTML = ''; el._html = ''; return; }
+  const rows = refs.map(r=>{
+    const k = listOrderKey(r);
+    return `<label class="clearcat-item"><input type="checkbox" data-key="${escAttr(k)}" ${hiddenLists.has(k) ? '' : 'checked'}> ${escHtml(r.list.name || '')}</label>`;
+  }).join('');
+  const html = `
+    <div class="settings-subtitle" id="shopVisibleTitle">רשימות שמוצגות בעמוד הרשימות</div>
+    <p class="settings-hint">מסירים את הסימון מרשימה כדי להסתיר אותה מעמוד "הרשימות שלי". הרשימה לא נמחקת ולא משתנה, והשיתוף שלה נשאר — אפשר להחזיר אותה בכל רגע.</p>
+    <div class="shop-visible-list">${rows}</div>`;
+  if(el._html === html) return;
+  el._html = html;
+  el.innerHTML = html;
+  el.querySelectorAll('input[data-key]').forEach(cb=>{ cb.onchange = ()=>{ setListHidden(cb.dataset.key, !cb.checked); renderShopManageBox(); }; });
+}
+// from the "hidden lists" note on the lists page → the settings topic with the checkboxes
+function openShopListsSettings(){
+  switchTab('settings');
+  const box = document.getElementById('shoppingManageBox');
+  const topic = box && box.closest('.settings-topic');
+  if(topic){
+    const head = topic.querySelector('.topic-head');
+    if(head && head.getAttribute('aria-expanded') !== 'true') head.click();
+  }
+  renderShopManageBox();
+  setTimeout(()=>{ const t = document.getElementById('shopVisibleTitle'); if(t) t.scrollIntoView({ behavior:'smooth', block:'start' }); }, 120);
 }
 
 function wireShopToolbar(){
@@ -5077,8 +5123,8 @@ function switchTab(name){
   window.scrollTo(0,0);
   updateShopBodyClasses();
   if(name !== 'shopping') closeShopAddBar();
-  if(name === 'settings' && typeof renderShortcutPrefs === 'function') try{ renderShortcutPrefs(); }catch(e){}
-  if(name === 'shopping'){ if(currentUser) refreshShoppingRowFromAccount(); else pullSync(); }
+  if(name === 'settings' && typeof renderShortcutPrefs === 'function') try{ renderShortcutPrefs(); renderShopManageBox(); }catch(e){}
+  if(name === 'shopping'){ if(showingShopOverview()) renderShoppingPanel(); if(currentUser) refreshShoppingRowFromAccount(); else pullSync(); }
   if(name === 'settings' && !currentUser) pullRecipeSync();
 }
 

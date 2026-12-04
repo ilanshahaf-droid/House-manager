@@ -2562,3 +2562,6 @@ button.tag.course-tag{ font-family:inherit; cursor:pointer; border:1px dashed va
 .added-toast.low{ top:auto; bottom:calc(88px + env(safe-area-inset-bottom,0px)); transform:translate(-50%,200%); opacity:0; transition:transform .25s ease, opacity .25s ease; }
 .added-toast.low.show{ transform:translate(-50%,0); opacity:1; }
 body:not(.sl-adding) .added-toast.low{ bottom:calc(24px + env(safe-area-inset-bottom,0px)); }
+/* note under the list cards when some lists are hidden (settings → lists shown) */
+.ov-hidden-note{ display:block; margin:14px auto 0; background:none; border:none; color:var(--muted, #8a857c); font-size:14px; text-decoration:underline; text-underline-offset:3px; cursor:pointer; padding:6px 10px; }
+.shop-visible-list{ display:flex; flex-direction:column; gap:2px; margin-bottom:12px; }
