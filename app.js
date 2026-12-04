@@ -297,6 +297,10 @@ function cloneJSON(o){ return JSON.parse(JSON.stringify(o == null ? {} : o)); }
 function tsOf(v){ const t = Date.parse(v || ''); return isNaN(t) ? 0 : t; }
 // Always strictly later than the copy we merged onto, even if this phone's clock runs behind.
 function nextStamp(prev){ return new Date(Math.max(Date.now(), tsOf(prev) + 1)).toISOString(); }
+// JSON with object keys sorted — compares content regardless of key order
+function stableJSON(v){
+  return JSON.stringify(v, (k, x)=> (x && typeof x === 'object' && !Array.isArray(x)) ? Object.keys(x).sort().reduce((o, key)=>{ o[key] = x[key]; return o; }, {}) : x);
+}
 function setShoppingBase(obj, rowId){
   shoppingBase = cloneJSON(obj);
   try{ localStorage.setItem('shopping_base_' + (rowId || activeShoppingRowId), JSON.stringify(shoppingBase)); }catch(e){}
@@ -659,15 +663,17 @@ async function pushShoppingRow(){
   shoppingPushInFlight = true;
   const rowId = activeShoppingRowId;
   let ok = false;
+  let snap = null;     // what we send — taken while this row is the open one (the user may switch lists mid-push)
   try{
     for(let attempt = 0; attempt < 4 && !ok; attempt++){
-      shoppingPushPending = false;
-      syncLiveSetsIntoList();
-      const sent = cloneJSON(shoppingLists);
-      const sentBase = shoppingBase ? cloneJSON(shoppingBase) : null;   // the base must be captured together with the snapshot
+      if(rowId === activeShoppingRowId || !snap){
+        shoppingPushPending = false;
+        syncLiveSetsIntoList();
+        snap = { sent: cloneJSON(shoppingLists), base: shoppingBase ? cloneJSON(shoppingBase) : null };   // the base must be captured together with the snapshot
+      }
+      const sent = snap.sent, sentBase = snap.base;
       const { data: srv, error } = await sbClient.from('user_data').select('payload, updated_at').eq('id', rowId).single();
       if(error || !srv) throw (error || new Error('row not found'));
-      if(rowId !== activeShoppingRowId) return;
       const serverLists = (srv.payload && Object.keys(srv.payload).length) ? srv.payload : {};
       const merged = mergeShoppingLists(sentBase || serverLists, sent, serverLists);
       const stamp = nextStamp(srv.updated_at);
@@ -685,26 +691,34 @@ async function pushShoppingRow(){
           upd = r2.data;
         }
       }
-      if(rowId !== activeShoppingRowId) return;
+      if(upd && upd.length && rowId !== activeShoppingRowId){
+        // the user already moved to another list: just remember what this row now holds
+        ok = true;
+        queueAddedPush(rowId, sent, sentBase, serverLists, merged);
+        const r = rowById(rowId);
+        if(r){ r.payload = cloneJSON(merged); r.updated_at = upd[0].updated_at || stamp; }
+        try{ localStorage.setItem('shopping_base_' + rowId, JSON.stringify(merged)); }catch(e){}
+        break;
+      }
       if(upd && upd.length){
         ok = true;
         queueAddedPush(rowId, sent, sentBase, serverLists, merged);
         lastShoppingUpdatedAt = upd[0].updated_at || stamp;
         setShoppingBase(merged, rowId);
         syncLiveSetsIntoList();
-        const before = JSON.stringify(shoppingLists);
+        const before = stableJSON(shoppingLists);
         // keep anything edited while the request was travelling
         const next = mergeShoppingLists(sent, shoppingLists, merged);
         adoptShoppingLists(next);
-        if(JSON.stringify(shoppingLists) !== before){
+        if(stableJSON(shoppingLists) !== before){                  // redraw only on a real change (not key order)
           renderShoppingPanel(); renderTabBadges();
           if(shoppingModeActive) renderShoppingModeList();
         }
       }
     }
-    if(!ok) shoppingPushPending = true;
+    if(!ok && rowId === activeShoppingRowId) shoppingPushPending = true;
   }catch(e){
-    shoppingPushPending = true;   // offline — local copy is saved; we'll retry on the next edit / when the app regains focus
+    if(rowId === activeShoppingRowId) shoppingPushPending = true;   // offline — local copy is saved; we'll retry on the next edit / when the app regains focus
   }finally{
     shoppingPushInFlight = false;
     if(shoppingPushAgain || (ok && shoppingPushPending)){ shoppingPushAgain = false; scheduleShoppingPush(); }
@@ -730,6 +744,7 @@ async function refreshShoppingRowFromAccount(){
     if(!remote) return;
     setShoppingBase(remote, rowId);
     syncLiveSetsIntoList();
+    if(stableJSON(shoppingLists) === stableJSON(remote)) return;                  // already up to date — no redraw
     if(shoppingChangeLosesSomething(shoppingLists, remote)) snapshotShopping(cloneJSON(shoppingLists), 'לפני שינוי ממכשיר אחר', rowId);
     adoptShoppingLists(cloneJSON(remote));
     renderShoppingPanel();
@@ -3567,15 +3582,23 @@ async function activateListRef(rowId, listId){
     if(listId !== activeListId) switchShoppingList(listId);
     return true;
   }
-  if(shoppingPushPending || shoppingPushInFlight){ try{ await pushShoppingRow(); }catch(e){} }
+  // Unsent edits of the list we're leaving: a push already under way only carries what it took when it
+  // started, so if more edits came after it, wait for it (rare); otherwise send them in the background.
+  if(shoppingPushInFlight && shoppingPushPending){
+    for(let i = 0; i < 100 && shoppingPushInFlight; i++) await new Promise(r=>setTimeout(r, 50));
+  }
+  if(shoppingPushPending && !shoppingPushInFlight) pushShoppingRow();   // takes its snapshot right now, then runs on its own
   const leaving = rowById(activeShoppingRowId);
   if(leaving){ syncLiveSetsIntoList(); leaving.payload = cloneJSON(shoppingLists); }
   let row = rowById(rowId);
-  try{
-    const { data } = await sbClient.from('user_data').select('*').eq('id', rowId).single();
-    if(data){ row = data; const i = accountShoppingRows.findIndex(r=>r.id===rowId); if(i>-1) accountShoppingRows[i] = data; else accountShoppingRows.push(data); }
-  }catch(e){}
+  if(!row){
+    try{
+      const { data } = await sbClient.from('user_data').select('*').eq('id', rowId).single();
+      if(data){ row = data; accountShoppingRows.push(data); }
+    }catch(e){}
+  }
   if(!row) return false;
+  setTimeout(()=>{ refreshShoppingRowFromAccount(); }, 0);              // fetch the latest copy without making the user wait
   try{ localStorage.setItem('active_shopping_list', listId); }catch(e){}
   activeListId = listId;
   applyShoppingRow(row);
@@ -4060,9 +4083,12 @@ function renderShoppingOverview(el){
         <div class="ov-progress"><span class="ov-bar"><i style="width:${pct}%"></i></span><span class="ov-frac" dir="ltr">${done}/${total}</span></div>
       </div>`;
   }).join('');
-  el.innerHTML = `
+  const ovHtml = `
     <div class="ov-list">${cards}</div>
     <button type="button" class="ov-fab" id="ovNewBtn" aria-label="רשימה חדשה">+</button>`;
+  if(el._ovHtml === ovHtml && el.querySelector('.ov-list')){ renderShopManageBox(); return; }
+  el.innerHTML = ovHtml;
+  el._ovHtml = ovHtml;
   el.querySelectorAll('.ov-card').forEach(c=>{
     const open = ()=>{ if(ovDragJustEnded) return; openShoppingListFromOverview(c.dataset.id, c.dataset.row || null); };
     c.onclick = open;
@@ -4296,7 +4322,7 @@ document.addEventListener('pointerdown', (e)=>{
   document.body.dataset.recentTap = '1';
   setTimeout(()=>{ delete document.body.dataset.recentTap; }, 400);
 }, true);
-const APP_VERSION = 'v57';
+const APP_VERSION = 'v58';
 function closeShopAddBar(){
   const bar = document.getElementById('slAddBar');
   if(bar) bar.remove();
