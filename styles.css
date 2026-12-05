@@ -2568,3 +2568,4 @@ body:not(.sl-adding) .added-toast.low{ bottom:calc(24px + env(safe-area-inset-bo
 /* note under the list cards when some lists are hidden (settings → lists shown) */
 .ov-hidden-note{ display:block; margin:14px auto 0; background:none; border:none; color:var(--muted, #8a857c); font-size:14px; text-decoration:underline; text-underline-offset:3px; cursor:pointer; padding:6px 10px; }
 .shop-visible-list{ display:flex; flex-direction:column; gap:2px; margin-bottom:12px; }
+.ov-frac.all-done{ color:var(--ov-fill); font-weight:600; }

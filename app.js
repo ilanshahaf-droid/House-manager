@@ -72,6 +72,7 @@ if(!shoppingLists){
   };
   localStorage.setItem('shopping_lists', JSON.stringify(shoppingLists));
 }
+Object.values(shoppingLists).forEach(l=>{ if(l && !Array.isArray(l.round)) reconcileRound(l); });
 let activeListId = 'main';   // the app always opens on the main list; other lists are one tap away
 if(!shoppingLists[activeListId]) activeListId = Object.keys(shoppingLists)[0];
 function getActiveList(){
@@ -329,12 +330,13 @@ function mergeMap(b, l, s){
 function mergeOneList(b, l, s){
   const res = cloneJSON(s);
   Object.keys(l).forEach(k=>{
-    if(['items','bought','quantities','notes','addedBy','prices'].includes(k)) return;
+    if(['items','bought','round','quantities','notes','addedBy','prices'].includes(k)) return;
     if(JSON.stringify(l[k]) !== JSON.stringify(b[k])) res[k] = cloneJSON(l[k]);
   });
   res.items = mergeArr(b.items, l.items, s.items);
   const inList = new Set(res.items);
   res.bought = mergeArr(b.bought, l.bought, s.bought).filter(i=>inList.has(i));
+  if(l.round || s.round || b.round) res.round = mergeArr(b.round, l.round, s.round).filter(i=>inList.has(i));
   ['quantities','notes','addedBy','prices'].forEach(m=>{
     if(!l[m] && !s[m] && !b[m]) return;
     const merged = mergeMap(b[m], l[m], s[m]);
@@ -363,6 +365,7 @@ function syncLiveSetsIntoList(){
 }
 function adoptShoppingLists(next){
   shoppingLists = (next && Object.keys(next).length) ? next : { main:{ name:'רשימה ראשית', items:[], bought:[], syncCode:null } };
+  Object.values(shoppingLists).forEach(l=>{ if(l && !Array.isArray(l.round)) reconcileRound(l); });
   if(!shoppingLists[activeListId]) activeListId = shoppingLists.main ? 'main' : Object.keys(shoppingLists)[0];
   localStorage.setItem('shopping_lists', JSON.stringify(shoppingLists));
   localStorage.setItem('active_shopping_list', activeListId);
@@ -1304,12 +1307,16 @@ function saveShoppingList(){
   list.notes = list.notes || {};
   ['notes','quantities'].forEach(m=>{ if(list[m]) Object.keys(list[m]).forEach(k=>{ if(!shoppingList.has(k)) delete list[m][k]; }); });
   list.items = [...shoppingList];
+  list.bought = [...boughtItems];
+  reconcileRound(list);
   localStorage.setItem('shopping_lists', JSON.stringify(shoppingLists));
   pushSync();
   scheduleShoppingPush();
 }
 function saveBought(){
   getActiveList().bought = [...boughtItems];
+  getActiveList().items = [...shoppingList];
+  reconcileRound(getActiveList());
   localStorage.setItem('shopping_lists', JSON.stringify(shoppingLists));
   pushSync();
   scheduleShoppingPush();
@@ -1484,6 +1491,40 @@ function deleteShoppingList(id){
     if(document.getElementById('listsSheet')) openListsSheet();
   });
 }
+// ---- Shopping round: what the counter and bar on a list card measure ----
+// The current round = items opened (added, or brought back) since the list was last fully bought.
+// Items bought in earlier rounds stay in the list for easy re-adding but are not counted.
+function roundOf(l, items, bought){
+  const inList = new Set(items);
+  const open = items.filter(i=>!bought.has(i));
+  let round = Array.isArray(l.round) ? new Set(l.round.filter(i=>inList.has(i))) : null;
+  let closed = !!l.roundClosed;
+  if(!round){ round = new Set(open); closed = !open.length; }        // lists from before this feature
+  else if(open.length && closed){ round = new Set(open); closed = false; }   // first item after everything was bought → new round
+  else open.forEach(i=>round.add(i));
+  if(!open.length) closed = true;
+  return { round, closed, open: open.length };
+}
+function reconcileRound(l){
+  if(!l) return;
+  const r = roundOf(l, l.items || [], new Set(l.bought || []));
+  l.round = [...r.round]; l.roundClosed = r.closed;
+}
+// { open, total, done } for a card: open = still to buy; total/done = items of the current round
+function roundStatsOf(l, items, bought){
+  const r = roundOf(l || {}, items, bought);
+  const done = [...r.round].filter(i=>bought.has(i)).length;
+  return { open: r.open, total: r.round.size, done, any: items.length };
+}
+function refRoundStats(ref){
+  if(ref.rowId === activeShoppingRowId && ref.listId === activeListId) return roundStatsOf(ref.list, [...shoppingList], boughtItems);
+  return roundStatsOf(ref.list, ref.list.items || [], new Set(ref.list.bought || []));
+}
+function roundLabel(st){
+  if(!st.any) return 'ריקה';
+  if(!st.open) return '✓ הכל נקנה';
+  return st.open === 1 ? 'פריט אחד' : st.open + ' לקנייה';
+}
 function listStats(id){
   const l = shoppingLists[id] || {};
   const live = id === activeListId;
@@ -1494,13 +1535,13 @@ function listStats(id){
 function renderListSwitcher(){
   const cards = allListRefs().map(ref=>{
     const id = ref.listId, list = ref.list;
-    const { total, done } = refStats(ref);
-    const pct = total ? Math.round(done/total*100) : 0;
+    const st = refRoundStats(ref);
+    const pct = (st.any && !st.open) ? 100 : (st.total ? Math.round(st.done/st.total*100) : 0);
     const isActive = id === activeListId && (ref.rowId || null) === (activeShoppingRowId || null);
     return `
       <button type="button" class="list-card${isActive?' active':''}" data-id="${escAttr(id)}" data-row="${escAttr(ref.rowId||'')}">
         <span class="list-card-name">${escHtml(list.name)}</span>
-        <span class="list-card-count">${total ? `${done}/${total}` : 'ריקה'}</span>
+        <span class="list-card-count">${roundLabel(st)}</span>
         <span class="list-card-bar"><i style="width:${pct}%"></i></span>
       </button>`;
   }).join('');
@@ -2078,15 +2119,15 @@ function transferItemsToMain(sourceId, names, removeFromSource){
 function openListsSheet(){
   const card = (ref)=>{
     const id = ref.listId, l = ref.list;
-    const { total, done } = refStats(ref);
-    const pct = total ? Math.round(done/total*100) : 0;
+    const st = refRoundStats(ref);
+    const pct = (st.any && !st.open) ? 100 : (st.total ? Math.round(st.done/st.total*100) : 0);
     const isActive = id === activeListId && (ref.rowId || null) === (activeShoppingRowId || null);
     const share = ref.row ? shareInfoForRow(ref.row) : null;
     return `
       <div class="lb-card${isActive?' active':''}">
         <button type="button" class="lb-main" data-id="${escAttr(id)}" data-row="${escAttr(ref.rowId||'')}">
           <span class="lb-name">${escHtml(l.name)}</span>
-          <span class="lb-row"><span class="lb-count">${total ? `${done}/${total}` : 'ריקה'}</span><span class="lb-bar"><i style="width:${pct}%"></i></span></span>
+          <span class="lb-row"><span class="lb-count">${roundLabel(st)}</span><span class="lb-bar"><i style="width:${pct}%"></i></span></span>
           ${share && share.text ? `<span class="ov-share${share.shared?' shared':''}">${share.shared?'👥':'🔒'} ${escHtml(share.text)}</span>` : ''}
         </button>
         <button type="button" class="lb-menu" data-id="${escAttr(id)}" data-row="${escAttr(ref.rowId||'')}" aria-label="אפשרויות הרשימה">⋮</button>
@@ -4100,8 +4141,8 @@ function renderShoppingOverview(el){
   const hiddenN = allListRefs().length - visibleListRefs().length;
   const cards = visibleListRefs().map(ref=>{
     const id = ref.listId, l = ref.list;
-    const { total, done } = refStats(ref);
-    const pct = total ? Math.round(done/total*100) : 0;
+    const st = refRoundStats(ref);
+    const pct = (st.any && !st.open) ? 100 : (st.total ? Math.round(st.done/st.total*100) : 0);
     const people = ref.row ? sharePeopleForRow(ref.row) : [];
     const shareBtn = people.length ? `<button type="button" class="ov-share" data-id="${escAttr(id)}" data-row="${escAttr(ref.rowId||'')}" aria-label="משותפת עם ${people.length} אנשים">${OV_PEOPLE_ICON}<span class="ov-share-n">${people.length}</span></button>` : '';
     return `
@@ -4111,7 +4152,7 @@ function renderShoppingOverview(el){
           ${shareBtn}
           <button type="button" class="ov-menu" data-id="${escAttr(id)}" data-row="${escAttr(ref.rowId||'')}" aria-label="אפשרויות הרשימה">⋮</button>
         </div>
-        <div class="ov-progress"><span class="ov-bar"><i style="width:${pct}%"></i></span><span class="ov-frac" dir="ltr">${done}/${total}</span></div>
+        <div class="ov-progress"><span class="ov-bar"><i style="width:${pct}%"></i></span><span class="ov-frac${st.any && !st.open ? ' all-done' : ''}">${roundLabel(st)}</span></div>
       </div>`;
   }).join('');
   const ovHtml = `
@@ -4356,7 +4397,7 @@ document.addEventListener('pointerdown', (e)=>{
   document.body.dataset.recentTap = '1';
   setTimeout(()=>{ delete document.body.dataset.recentTap; }, 400);
 }, true);
-const APP_VERSION = 'v60';
+const APP_VERSION = 'v61';
 function closeShopAddBar(){
   const bar = document.getElementById('slAddBar');
   if(bar) bar.remove();
