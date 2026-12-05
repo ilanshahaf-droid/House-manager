@@ -1520,10 +1520,9 @@ function refRoundStats(ref){
   if(ref.rowId === activeShoppingRowId && ref.listId === activeListId) return roundStatsOf(ref.list, [...shoppingList], boughtItems);
   return roundStatsOf(ref.list, ref.list.items || [], new Set(ref.list.bought || []));
 }
+// "marked/total" of the current round; once everything is bought the round resets to 0/0
 function roundLabel(st){
-  if(!st.any) return 'ריקה';
-  if(!st.open) return '✓ הכל נקנה';
-  return st.open === 1 ? 'פריט אחד' : st.open + ' לקנייה';
+  return st.open ? `${st.done}/${st.total}` : '0/0';
 }
 function listStats(id){
   const l = shoppingLists[id] || {};
@@ -1536,12 +1535,12 @@ function renderListSwitcher(){
   const cards = allListRefs().map(ref=>{
     const id = ref.listId, list = ref.list;
     const st = refRoundStats(ref);
-    const pct = (st.any && !st.open) ? 100 : (st.total ? Math.round(st.done/st.total*100) : 0);
+    const pct = (st.open && st.total) ? Math.round(st.done/st.total*100) : 0;
     const isActive = id === activeListId && (ref.rowId || null) === (activeShoppingRowId || null);
     return `
       <button type="button" class="list-card${isActive?' active':''}" data-id="${escAttr(id)}" data-row="${escAttr(ref.rowId||'')}">
         <span class="list-card-name">${escHtml(list.name)}</span>
-        <span class="list-card-count">${roundLabel(st)}</span>
+        <span class="list-card-count" dir="ltr">${roundLabel(st)}</span>
         <span class="list-card-bar"><i style="width:${pct}%"></i></span>
       </button>`;
   }).join('');
@@ -2120,14 +2119,14 @@ function openListsSheet(){
   const card = (ref)=>{
     const id = ref.listId, l = ref.list;
     const st = refRoundStats(ref);
-    const pct = (st.any && !st.open) ? 100 : (st.total ? Math.round(st.done/st.total*100) : 0);
+    const pct = (st.open && st.total) ? Math.round(st.done/st.total*100) : 0;
     const isActive = id === activeListId && (ref.rowId || null) === (activeShoppingRowId || null);
     const share = ref.row ? shareInfoForRow(ref.row) : null;
     return `
       <div class="lb-card${isActive?' active':''}">
         <button type="button" class="lb-main" data-id="${escAttr(id)}" data-row="${escAttr(ref.rowId||'')}">
           <span class="lb-name">${escHtml(l.name)}</span>
-          <span class="lb-row"><span class="lb-count">${roundLabel(st)}</span><span class="lb-bar"><i style="width:${pct}%"></i></span></span>
+          <span class="lb-row"><span class="lb-count" dir="ltr">${roundLabel(st)}</span><span class="lb-bar"><i style="width:${pct}%"></i></span></span>
           ${share && share.text ? `<span class="ov-share${share.shared?' shared':''}">${share.shared?'👥':'🔒'} ${escHtml(share.text)}</span>` : ''}
         </button>
         <button type="button" class="lb-menu" data-id="${escAttr(id)}" data-row="${escAttr(ref.rowId||'')}" aria-label="אפשרויות הרשימה">⋮</button>
@@ -4142,7 +4141,7 @@ function renderShoppingOverview(el){
   const cards = visibleListRefs().map(ref=>{
     const id = ref.listId, l = ref.list;
     const st = refRoundStats(ref);
-    const pct = (st.any && !st.open) ? 100 : (st.total ? Math.round(st.done/st.total*100) : 0);
+    const pct = (st.open && st.total) ? Math.round(st.done/st.total*100) : 0;
     const people = ref.row ? sharePeopleForRow(ref.row) : [];
     const shareBtn = people.length ? `<button type="button" class="ov-share" data-id="${escAttr(id)}" data-row="${escAttr(ref.rowId||'')}" aria-label="משותפת עם ${people.length} אנשים">${OV_PEOPLE_ICON}<span class="ov-share-n">${people.length}</span></button>` : '';
     return `
@@ -4152,7 +4151,7 @@ function renderShoppingOverview(el){
           ${shareBtn}
           <button type="button" class="ov-menu" data-id="${escAttr(id)}" data-row="${escAttr(ref.rowId||'')}" aria-label="אפשרויות הרשימה">⋮</button>
         </div>
-        <div class="ov-progress"><span class="ov-bar"><i style="width:${pct}%"></i></span><span class="ov-frac${st.any && !st.open ? ' all-done' : ''}">${roundLabel(st)}</span></div>
+        <div class="ov-progress"><span class="ov-bar"><i style="width:${pct}%"></i></span><span class="ov-frac" dir="ltr">${roundLabel(st)}</span></div>
       </div>`;
   }).join('');
   const ovHtml = `
@@ -4397,7 +4396,7 @@ document.addEventListener('pointerdown', (e)=>{
   document.body.dataset.recentTap = '1';
   setTimeout(()=>{ delete document.body.dataset.recentTap; }, 400);
 }, true);
-const APP_VERSION = 'v61';
+const APP_VERSION = 'v62';
 function closeShopAddBar(){
   const bar = document.getElementById('slAddBar');
   if(bar) bar.remove();
