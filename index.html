@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <meta name="theme-color" content="#5B7553">
-<meta name="color-scheme" content="only light">
-<script>try{ if(localStorage.getItem('theme')==='dark') document.querySelector('meta[name="color-scheme"]').content='dark'; }catch(e){}</script>
+<meta name="color-scheme" content="light dark">
+<script>try{ var m=localStorage.getItem('theme_mode')||(localStorage.getItem('theme')==='dark'?'dark':'light'); if(m==='dark'||(m==='auto'&&matchMedia('(prefers-color-scheme: dark)').matches)) document.querySelector('meta[name="color-scheme"]').content='dark'; }catch(e){}</script>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
@@ -128,7 +128,14 @@
       </button>
       <div class="topic-body">
         <p class="settings-hint">כשאתם מחוברים לחשבון, הבחירות כאן ומצב כהה נשמרים בחשבון שלכם וחלים על כל המכשירים שלכם (לא על בני משפחה אחרים).</p>
-        <div class="settings-subtitle">לשוניות להצגה</div>
+        <div class="settings-subtitle">ערכת צבעים</div>
+        <div class="disp-opts">
+          <label class="disp-opt"><input type="radio" name="themeMode" value="light"> <span>☀️ בהיר</span></label>
+          <label class="disp-opt"><input type="radio" name="themeMode" value="dark"> <span>🌙 כהה</span></label>
+          <label class="disp-opt"><input type="radio" name="themeMode" value="auto"> <span>🌓 לפי הטלפון</span></label>
+        </div>
+        <p class="settings-hint" style="margin-top:4px;">"לפי הטלפון" עובר לבהיר או לכהה יחד עם מצב הכהה של הטלפון. כפתור 🌙 / ☀️ בראש המסך מחליף מיד בין בהיר לכהה.</p>
+        <div class="settings-subtitle" style="margin-top:14px;">לשוניות להצגה</div>
         <div class="disp-opts" id="tabVisOpts">
           <label class="disp-opt"><input type="checkbox" data-tab="shopping"> <span>🛒 קניות</span></label>
           <label class="disp-opt"><input type="checkbox" data-tab="recipes"> <span>🍽️ מתכונים</span></label>
@@ -270,7 +277,6 @@
 
   </div>
 
-  <footer class="hint">ניהול משק בית · הנתונים נשמרים אצלכם · אפשר לסנכרן בין מכשירים</footer>
 </div>
 
 <nav class="tab-bar">

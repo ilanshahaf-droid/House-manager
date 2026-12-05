@@ -111,7 +111,11 @@ let favorites = new Set(JSON.parse(localStorage.getItem('favorites')||'[]'));
 let filters = { search:'', diet:'all', maxTime:0, readyNow:false, almostReady:false, hideCooked:false, favoritesOnly:false, cuisine:'all', difficulty:'all' };
 // When the fridge has items, default to "ready now" until the user changes filters.
 let readyNowAutoApplied = false;
-let isDark = localStorage.getItem('theme') === 'dark';
+// colour theme: 'light' | 'dark' | 'auto' (follows the phone's dark mode)
+let themeMode = (()=>{ const m = localStorage.getItem('theme_mode'); return ['light','dark','auto'].includes(m) ? m : (localStorage.getItem('theme') === 'dark' ? 'dark' : 'light'); })();
+const darkMQ = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : { matches:false, addEventListener(){} };
+function computeDark(){ return themeMode === 'dark' || (themeMode === 'auto' && darkMQ.matches); }
+let isDark = computeDark();
 let showCheckedShop = false;
 let smHideChecked = localStorage.getItem('sm_hide_checked') !== '0'; // default: hide checked in supermarket mode
 // ---- Display layout: which tabs show, where Settings lives, which recipe sections show ----
@@ -1141,7 +1145,11 @@ function applyDisplayPrefs(prefs){
     const next = normalizeTabPrefs(Object.assign({}, tabPrefs, { fridge: !prefs.simple, weekPlan: !prefs.simple, daily: !prefs.simple }));
     if(JSON.stringify(next) !== JSON.stringify(tabPrefs)){ tabPrefs = next; saveTabPrefs(); changed = true; }
   }
-  if(typeof prefs.dark === 'boolean' && prefs.dark !== isDark){ isDark = prefs.dark; saveTheme(); changed = true; }
+  const pm = ['light','dark','auto'].includes(prefs.themeMode) ? prefs.themeMode : (typeof prefs.dark === 'boolean' ? (prefs.dark ? 'dark' : 'light') : null);
+  if(pm && pm !== themeMode){
+    themeMode = pm; isDark = computeDark(); saveTheme(); changed = true;
+    document.querySelectorAll('input[name="themeMode"]').forEach(i=>{ i.checked = i.value === themeMode; });
+  }
   if(Array.isArray(prefs.listOrder) && JSON.stringify(prefs.listOrder) !== JSON.stringify(listOrder) && !ovDrag){
     listOrder = prefs.listOrder.map(String);
     try{ localStorage.setItem('list_order', JSON.stringify(listOrder)); }catch(e){}
@@ -1166,7 +1174,7 @@ function applyDisplayPrefsFromUser(user){
 async function saveDisplayPrefs(){
   if(!currentUser || !sbClient) return;
   try{
-    const { data, error } = await sbClient.auth.updateUser({ data: { display_prefs: { tabs: tabPrefs, simple: !tabPrefs.fridge, dark: isDark, cookFont, cookScale, listOrder, hiddenLists: [...hiddenLists], shortcuts: (typeof shortcutPrefs !== 'undefined' ? shortcutPrefs : undefined) } } });
+    const { data, error } = await sbClient.auth.updateUser({ data: { display_prefs: { tabs: tabPrefs, simple: !tabPrefs.fridge, dark: isDark, themeMode, cookFont, cookScale, listOrder, hiddenLists: [...hiddenLists], shortcuts: (typeof shortcutPrefs !== 'undefined' ? shortcutPrefs : undefined) } } });
     if(!error && data && data.user) currentUser = data.user;
   }catch(e){ /* offline — this device keeps its setting; it will be sent next time it changes */ }
 }
@@ -2373,7 +2381,13 @@ function wireSyncBox(){
     });
   };
 }
-function saveTheme(){ localStorage.setItem('theme', isDark ? 'dark' : 'light'); }
+function saveTheme(){ localStorage.setItem('theme', isDark ? 'dark' : 'light'); localStorage.setItem('theme_mode', themeMode); }
+function setThemeMode(m, sync){
+  themeMode = m; isDark = computeDark(); saveTheme(); applyTheme();
+  document.querySelectorAll('input[name="themeMode"]').forEach(i=>{ i.checked = i.value === themeMode; });
+  if(sync) saveDisplayPrefs();
+}
+try{ darkMQ.addEventListener('change', ()=>{ if(themeMode === 'auto'){ isDark = computeDark(); saveTheme(); applyTheme(); } }); }catch(e){}
 
 function markCooked(name){
   cookedSet.add(name);
@@ -2396,7 +2410,7 @@ function formatHistory(name){
 // Samsung Internet / Chrome "dark mode for websites" repaints light pages dark on its own.
 // Declaring the colour scheme the app is actually showing stops that ("only light" = never auto-darken).
 function applyColorSchemeHint(){
-  const v = isDark ? 'dark' : 'only light';
+  const v = isDark ? 'dark' : 'light dark';      // never "only light": that lets a phone's forced dark mode repaint the app
   let m = document.querySelector('meta[name="color-scheme"]');
   if(!m){ m = document.createElement('meta'); m.name = 'color-scheme'; document.head.appendChild(m); }
   m.content = v;
@@ -4342,7 +4356,7 @@ document.addEventListener('pointerdown', (e)=>{
   document.body.dataset.recentTap = '1';
   setTimeout(()=>{ delete document.body.dataset.recentTap; }, 400);
 }, true);
-const APP_VERSION = 'v59';
+const APP_VERSION = 'v60';
 function closeShopAddBar(){
   const bar = document.getElementById('slAddBar');
   if(bar) bar.remove();
@@ -5222,12 +5236,11 @@ document.querySelectorAll('.topic-head').forEach(btn=>{
   };
 });
 
-document.getElementById('themeBtn').onclick = ()=>{
-  isDark = !isDark;
-  saveTheme();
-  applyTheme();
-  saveDisplayPrefs();
-};
+document.getElementById('themeBtn').onclick = ()=>{ setThemeMode(isDark ? 'light' : 'dark', true); };
+document.querySelectorAll('input[name="themeMode"]').forEach(i=>{
+  i.checked = i.value === themeMode;
+  i.onchange = ()=>{ if(i.checked) setThemeMode(i.value, true); };
+});
 
 document.getElementById('customAddBtn').onclick = ()=>{
   const input = document.getElementById('customInput');

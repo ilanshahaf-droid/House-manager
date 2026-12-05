@@ -1,5 +1,7 @@
 :root{
-    color-scheme:only light;
+    /* "light dark" tells the browser the app handles dark mode itself, so phones with a forced
+       "darken websites" setting leave it alone; the actual colours always come from the app's theme */
+    color-scheme:light dark;
     --paper:#F6F3EA;
     --ink:#2B2A26;
     --ink-soft:#6B675E;
@@ -14,6 +16,7 @@
     --mustard-soft:#F3E6CA;
     --star:#D4A017;
   }
+  body{ color-scheme:light; }
   body.dark{
     color-scheme:dark;
     --paper:#1A1916;
