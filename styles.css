@@ -2588,3 +2588,6 @@ body:not(.sl-adding) .added-toast.low{ bottom:calc(24px + env(safe-area-inset-bo
 .ar-foot .import-btn{ flex:1; }
 body.dark .ar-cat, body.dark .ar-item{ background:#252320; border-color:#34312c; }
 body.dark .ar-cat-head{ background:#2E2B27; }
+/* a hidden toast must not catch taps or long-presses (it used to sit invisibly at the bottom edge) */
+.added-toast:not(.show){ pointer-events:none; visibility:hidden; transition:transform .25s ease, opacity .25s ease, visibility 0s linear .25s; }
+.added-toast.show{ visibility:visible; transition:transform .25s ease, opacity .25s ease, visibility 0s; }
