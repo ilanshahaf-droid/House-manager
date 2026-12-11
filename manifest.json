@@ -1,6 +1,6 @@
 {
-  "name": "ניהול משק בית",
-  "short_name": "משק בית",
+  "name": "Buy the way",
+  "short_name": "Buy the way",
   "description": "רשימות קניות, מתכונים לפי מה שיש בבית, ומלאי מקרר — לניהול משק הבית יחד עם המשפחה",
   "start_url": "./index.html",
   "scope": "./",

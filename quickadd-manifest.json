@@ -1,7 +1,7 @@
 {
-  "name": "הוספה מהירה — ניהול משק בית",
+  "name": "הוספה מהירה — Buy the way",
   "short_name": "הוספה מהירה",
-  "description": "הוספת פריט לרשימת הקניות של ניהול משק בית בלי לפתוח את כל האפליקציה",
+  "description": "הוספת פריט לרשימת הקניות של Buy the way בלי לפתוח את כל האפליקציה",
   "start_url": "./quick-add.html",
   "scope": "./",
   "display": "standalone",
@@ -11,8 +11,23 @@
   "dir": "rtl",
   "lang": "he",
   "icons": [
-    { "src": "quickadd-icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "quickadd-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "quickadd-icon-512-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    {
+      "src": "quickadd-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "quickadd-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "quickadd-icon-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
   ]
 }

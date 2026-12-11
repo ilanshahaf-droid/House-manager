@@ -1,4 +1,4 @@
-const CACHE_NAME = 'household-app-v62';
+const CACHE_NAME = 'household-app-v63';
 const APP_SHELL = [
   './',
   './index.html',
@@ -19,13 +19,18 @@ const APP_SHELL = [
   './shortcut-fav2.png'
 ];
 
+// Libraries from other sites that the app needs to start (pinned versions — they never change).
+const EXTERNAL = [
+  'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js'
+];
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) =>
       Promise.all(
-        APP_SHELL.map((url) =>
-          cache.add(url).catch(() => { /* optional asset missing is fine */ })
-        )
+        // {cache:'reload'}: take fresh copies from the server, never from the browser's HTTP cache
+        APP_SHELL.map((url) => cache.add(new Request(url, { cache: 'reload' })).catch(() => {}))
+          .concat(EXTERNAL.map((url) => cache.add(new Request(url, { mode: 'cors' })).catch(() => {})))
       )
     )
   );
@@ -41,30 +46,34 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
-// Network-first for same-origin GET so updates land quickly when online.
-// {cache:'no-store'} bypasses the browser HTTP cache (important on GitHub Pages).
-self.addEventListener('fetch', (event) => {
-  const url = new URL(event.request.url);
-  if (url.origin !== self.location.origin || event.request.method !== 'GET') return;
+// Cache-first: the app opens instantly from this phone's copy, with no waiting on the network.
+// Updates still arrive: each release changes CACHE_NAME, so the browser installs this worker again
+// (it checks service-worker.js on every launch), which downloads the new files and reloads the app.
+const isCacheable = (url) =>
+  url.origin === self.location.origin ||
+  EXTERNAL.includes(url.href) ||
+  url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com';
 
-  event.respondWith(
-    fetch(event.request, { cache: 'no-store' })
-      .then((res) => {
-        if (res && res.ok) {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-        }
-        return res;
-      })
-      .catch(() =>
-        caches.match(event.request).then((cached) => {
-          if (cached) return cached;
-          // SPA-style fallback for navigation
-          if (event.request.mode === 'navigate') return caches.match('./index.html');
-          return undefined;
-        })
-      )
-  );
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (!isCacheable(url)) return;          // Supabase data and everything else: straight to the network
+  const sameOrigin = url.origin === self.location.origin;
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE_NAME);
+    // pages are matched without their ?open=… part, so shortcuts open from the cache too
+    const cached = await cache.match(req, { ignoreSearch: req.mode === 'navigate' });
+    if (cached) return cached;
+    try {
+      const res = await fetch(req, sameOrigin ? { cache: 'no-store' } : undefined);
+      if (res && (res.ok || res.type === 'opaque')) cache.put(req, res.clone()).catch(() => {});
+      return res;
+    } catch (e) {
+      if (req.mode === 'navigate') { const page = await cache.match('./index.html'); if (page) return page; }
+      throw e;
+    }
+  })());
 });
 
 // ---- Push notifications: "someone added items to a shared list" ----
@@ -79,7 +88,7 @@ self.addEventListener('push', (event) => {
       visible.forEach((c) => c.postMessage({ type: 'push-added', data: d }));
       return;
     }
-    await self.registration.showNotification(d.title || 'ניהול משק בית', {
+    await self.registration.showNotification(d.title || 'Buy the way', {
       body: d.body || '',
       icon: 'icon-192.png',
       badge: 'icon-192.png',

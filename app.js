@@ -1281,8 +1281,13 @@ function renderAutocomplete(containerId, query, onPick, listItems){
   const sugg = [...already, ...rest].slice(0,8);
   if(sugg.length===0){ el.innerHTML=''; return; }
   el.innerHTML = sugg.map(s=>`<button type="button" class="ac-chip${s.already?' ac-already':''}" data-name="${escAttr(s.name)}">${s.already?'✓ ':''}${escHtml(s.name)}</button>`).join('');
+  // Picked on the touch itself and without taking the focus from the text field: otherwise the keyboard
+  // closed first, the bar jumped down mid-tap and the tap was lost (felt like the app was slow).
+  let lastPick = 0;
   el.querySelectorAll('.ac-chip').forEach(chip=>{
-    chip.onclick = ()=> onPick(chip.dataset.name);
+    chip.onpointerdown = (e)=>{ if(e.button > 0) return; e.preventDefault(); lastPick = Date.now(); onPick(chip.dataset.name); };
+    chip.onmousedown = (e)=> e.preventDefault();
+    chip.onclick = ()=>{ if(Date.now() - lastPick < 800) return; onPick(chip.dataset.name); };
   });
 }
 
@@ -4396,7 +4401,7 @@ document.addEventListener('pointerdown', (e)=>{
   document.body.dataset.recentTap = '1';
   setTimeout(()=>{ delete document.body.dataset.recentTap; }, 400);
 }, true);
-const APP_VERSION = 'v62';
+const APP_VERSION = 'v63';
 function closeShopAddBar(){
   const bar = document.getElementById('slAddBar');
   if(bar) bar.remove();
@@ -6763,7 +6768,7 @@ function expiryNotificationText(items){
   const lines = items.slice(0,6).map(x=>
     x.d<0 ? `${x.item} — פג תוקף` : x.d===0 ? `${x.item} — היום` : x.d===1 ? `${x.item} — מחר` : `${x.item} — בעוד ${x.d} ימים`);
   if(items.length>6) lines.push(`ועוד ${items.length-6}…`);
-  return { title: 'ניהול משק בית · פריטים שעומדים לפוג', body: lines.join('\n') };
+  return { title: 'Buy the way · פריטים שעומדים לפוג', body: lines.join('\n') };
 }
 async function showSystemNotification(title, body){
   try{
