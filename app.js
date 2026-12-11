@@ -90,6 +90,17 @@ function setItemQuantity(item, qty){
 function qtyOfShopItem(item){ return (getActiveList().quantities||{})[item] || ''; }
 // how each list is shown (text / visual, sort order, prices) — a personal choice, kept on this device
 function listPrefKey(){ return 'list_view_' + (activeShoppingRowId || 'local') + '|' + activeListId; }
+// ---- The user's own order of departments and items in a list (saved with the list, shared with its people) ----
+function listCatOrder(list){
+  const base = [...new Set(allCategoryNames().concat(['אחר']))];
+  const own = (list && Array.isArray(list.catOrder)) ? list.catOrder.filter(c=>base.includes(c)) : [];
+  return [...new Set(own.concat(base))];
+}
+function listItemRank(list){
+  if(!list || !Array.isArray(list.itemOrder) || !list.itemOrder.length) return null;
+  const m = new Map(); list.itemOrder.forEach((n,i)=>{ if(!m.has(n)) m.set(n, i); });
+  return m;
+}
 function getListPrefs(){
   let p = {};
   try{ p = JSON.parse(localStorage.getItem(listPrefKey()) || '{}') || {}; }catch(e){}
@@ -1984,6 +1995,7 @@ function openListOptionsSheet(){
       </div>
       <button type="button" class="lo-row lo-sep" id="loSort"><span class="lo-ic">↕️</span>מיון לפי: <b class="lo-val">${SORTS[p.sort]}</b><span class="lo-chev">‹</span></button>
       <div class="lo-sorts" id="loSorts" hidden>${Object.keys(SORTS).map(k=>`<button type="button" class="lo-sort${k===p.sort?' on':''}" data-s="${k}">${SORTS[k]}${k===p.sort?' ✓':''}</button>`).join('')}</div>
+      <button type="button" class="lo-row lo-sep" id="loArrange" ${shoppingList.size?'':'disabled'}><span class="lo-ic">🧩</span>סידור קטגוריות ופריטים</button>
     </div>
     <div class="lo-card">
       <button type="button" class="lo-row" id="loRename"><span class="lo-ic">✏️</span>שינוי שם הרשימה</button>
@@ -2001,6 +2013,7 @@ function openListOptionsSheet(){
   ov.querySelectorAll('.lo-view').forEach(b=> b.onclick = ()=>{ setListPrefs({ view: b.dataset.v }); close(); renderShoppingPanel(); });
   $('loSort').onclick = ()=>{ const d = $('loSorts'); d.hidden = !d.hidden; };
   ov.querySelectorAll('.lo-sort').forEach(b=> b.onclick = ()=>{ setListPrefs({ sort: b.dataset.s }); close(); renderShoppingPanel(); });
+  $('loArrange').onclick = ()=>{ close(); openArrangeSheet(); };
   $('loRename').onclick = ()=>{ close(); renameShoppingList(activeListId); };
   $('loShare').onclick = ()=>{ close(); openListShareSheet(activeShoppingRowId, activeListId); };
   $('loPrices').onchange = (e)=>{ setListPrefs({ prices: e.target.checked }); renderShoppingPanel(); };
@@ -2010,6 +2023,100 @@ function openListOptionsSheet(){
     close();
     showConfirmModal(`למחוק מהרשימה ${bought} פריטים שנקנו?`, ()=>{ clearBoughtInList(activeListId); renderShoppingPanel(); renderTabBadges(); });
   };
+}
+
+// ---- Arrange a list: drag departments, and items inside each department, into the order you shop ----
+function openArrangeSheet(){
+  syncLiveSetsIntoList();
+  const list = getActiveList();
+  const items = [...shoppingList];
+  if(!items.length) return;
+  const rank = listItemRank(list);
+  const groups = {};
+  items.forEach(i=>{ const c = catOf(i); (groups[c] = groups[c] || []).push(i); });
+  const cats = listCatOrder(list).filter(c=>groups[c]);
+  const byRank = (a,b)=> (rank && rank.has(a) ? rank.get(a) : 1e9) - (rank && rank.has(b) ? rank.get(b) : 1e9) || a.localeCompare(b,'he');
+  const handle = `<span class="ar-handle" aria-label="גרירה">≡</span>`;
+  const ov = openSheet('arrangeSheet', `
+    <div class="sheet-head">
+      <h3>סידור הרשימה</h3>
+      <button type="button" class="sheet-x" id="arClose" aria-label="סגירה">×</button>
+    </div>
+    <p class="settings-hint" style="margin:0 0 10px;">גוררים בעזרת ≡ — מחלקה שלמה, או פריט בתוך המחלקה שלו. הסדר נשמר לרשימה הזו ומשותף עם מי שהיא משותפת איתו.</p>
+    <div class="ar-list" id="arList">${cats.map(c=>`
+      <div class="ar-cat" data-cat="${escAttr(c)}">
+        <div class="ar-cat-head">${handle}<span class="ar-cat-name">${escHtml(c)}</span><span class="ar-count">${groups[c].length}</span></div>
+        <div class="ar-items">${groups[c].slice().sort(byRank).map(i=>`
+          <div class="ar-item${boughtItems.has(i)?' bought':''}" data-item="${escAttr(i)}">${handle}<span class="ar-ic">${iconHtml(i)}</span><span class="ar-name">${escHtml(i)}</span></div>`).join('')}
+        </div>
+      </div>`).join('')}
+    </div>
+    <div class="ar-foot">
+      <button type="button" class="sm-tool-btn" id="arReset">חזרה לסדר הרגיל</button>
+      <button type="button" class="import-btn" id="arSave">שמירה</button>
+    </div>`, 'tall arrange-sheet');
+  const listEl = ov.querySelector('#arList');
+  const scroller = ov.querySelector('.sheet-box');
+  listEl.querySelectorAll('.ar-cat > .ar-cat-head .ar-handle').forEach(h=> wireArrangeDrag(h, h.closest('.ar-cat'), listEl, scroller));
+  listEl.querySelectorAll('.ar-item .ar-handle').forEach(h=> wireArrangeDrag(h, h.closest('.ar-item'), h.closest('.ar-items'), scroller));
+  ov.querySelector('#arClose').onclick = ()=> ov.remove();
+  ov.querySelector('#arReset').onclick = ()=>{
+    delete list.catOrder; delete list.itemOrder;
+    saveShoppingList(); ov.remove(); renderShoppingPanel();
+    showAddedToast('הרשימה חזרה לסדר הרגיל', 1800);
+  };
+  ov.querySelector('#arSave').onclick = ()=>{
+    const catSeq = [...listEl.querySelectorAll('.ar-cat')].map(e=>e.dataset.cat);
+    // keep departments that aren't in the list right now where they were in the old order
+    list.catOrder = [...new Set(catSeq.concat((list.catOrder || []).filter(c=>!catSeq.includes(c))))];
+    const itemSeq = [...listEl.querySelectorAll('.ar-item')].map(e=>e.dataset.item);
+    list.itemOrder = [...new Set(itemSeq.concat((list.itemOrder || []).filter(i=>!itemSeq.includes(i))))].slice(0, 2000);
+    if(getListPrefs().sort !== 'cat') setListPrefs({ sort:'cat' });
+    saveShoppingList(); ov.remove(); renderShoppingPanel();
+    showAddedToast('✓ הסדר נשמר', 1500);
+  };
+}
+// drag by the ≡ handle; the element moves among its siblings in `container`
+function wireArrangeDrag(handle, el, container, scroller){
+  handle.addEventListener('pointerdown', (e)=>{
+    if(e.button > 0) return;
+    e.preventDefault(); e.stopPropagation();
+    const pid = e.pointerId;
+    try{ handle.setPointerCapture(pid); }catch(_){}
+    el.classList.add('ar-lifted');
+    if(navigator.vibrate) try{ navigator.vibrate(15); }catch(_){}
+    let lastY = e.clientY, raf = null;
+    const place = ()=>{
+      const sibs = [...container.children].filter(c=>c !== el && c.classList.contains(el.classList.contains('ar-cat') ? 'ar-cat' : 'ar-item'));
+      let before = null;
+      for(const s of sibs){ const r = s.getBoundingClientRect(); if(lastY < r.top + r.height / 2){ before = s; break; } }
+      if(before){ if(el.nextElementSibling !== before) container.insertBefore(el, before); }
+      else if(container.lastElementChild !== el) container.appendChild(el);
+    };
+    const tick = ()=>{
+      const r = scroller.getBoundingClientRect();
+      const v = lastY < r.top + 70 ? -10 : (lastY > r.bottom - 70 ? 10 : 0);
+      if(v){ scroller.scrollTop += v; place(); }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    const move = (ev)=>{ if(ev.pointerId !== pid) return; lastY = ev.clientY; place(); };
+    const end = (ev)=>{
+      if(ev.pointerId !== pid) return;
+      cancelAnimationFrame(raf);
+      el.classList.remove('ar-lifted');
+      window.removeEventListener('pointermove', move, true);
+      window.removeEventListener('pointerup', end, true);
+      window.removeEventListener('pointercancel', end, true);
+      document.removeEventListener('touchmove', noScroll);
+    };
+    // listen on the window: moving the element in the page releases the handle's pointer capture
+    const noScroll = (ev)=> ev.preventDefault();
+    window.addEventListener('pointermove', move, true);
+    window.addEventListener('pointerup', end, true);
+    window.addEventListener('pointercancel', end, true);
+    document.addEventListener('touchmove', noScroll, { passive:false });
+  });
 }
 
 /** Pick items from a saved/secondary list and merge them into the main shopping list. */
@@ -4244,8 +4351,10 @@ function renderShoppingPanel(){
     return;
   }
 
-  // Group by category; the unchecked items first, the checked ones folded away below
-  const catOrder = [...new Set(allCategoryNames().concat(['אחר']))];
+  // Group by category; the unchecked items first, the checked ones folded away below.
+  // A list can have its own order of departments and of items (⋮ → "סידור קטגוריות ופריטים").
+  const catOrder = listCatOrder(list);
+  const itemRank = listItemRank(list);
   const q = listSearchOpen ? norm(listSearchQ) : '';
   const itemRow = (item)=>{
     const bought = boughtItems.has(item);
@@ -4269,7 +4378,9 @@ function renderShoppingPanel(){
   const order = [...shoppingList];
   const sortItems = (arr)=> prefs.sort === 'added'
     ? arr.slice().sort((a,b)=> order.indexOf(b) - order.indexOf(a))            // newest first
-    : arr.slice().sort((a,b)=> a.localeCompare(b,'he'));
+    : prefs.sort === 'cat' && itemRank
+      ? arr.slice().sort((a,b)=> (itemRank.has(a) ? itemRank.get(a) : 1e9) - (itemRank.has(b) ? itemRank.get(b) : 1e9) || a.localeCompare(b,'he'))   // the user's order; new items at the end
+      : arr.slice().sort((a,b)=> a.localeCompare(b,'he'));
   const groupsHtml = (items)=>{
     if(prefs.sort !== 'cat') return `<div class="${blockCls}">${sortItems(items).map(itemRow).join('')}</div>`;
     const groups = {};
@@ -4401,7 +4512,7 @@ document.addEventListener('pointerdown', (e)=>{
   document.body.dataset.recentTap = '1';
   setTimeout(()=>{ delete document.body.dataset.recentTap; }, 400);
 }, true);
-const APP_VERSION = 'v63';
+const APP_VERSION = 'v64';
 function closeShopAddBar(){
   const bar = document.getElementById('slAddBar');
   if(bar) bar.remove();

@@ -2568,3 +2568,23 @@ body:not(.sl-adding) .added-toast.low{ bottom:calc(24px + env(safe-area-inset-bo
 /* note under the list cards when some lists are hidden (settings → lists shown) */
 .ov-hidden-note{ display:block; margin:14px auto 0; background:none; border:none; color:var(--muted, #8a857c); font-size:14px; text-decoration:underline; text-underline-offset:3px; cursor:pointer; padding:6px 10px; }
 .shop-visible-list{ display:flex; flex-direction:column; gap:2px; margin-bottom:12px; }
+/* arrange sheet: drag departments and items into your own order */
+.arrange-sheet .sheet-box{ display:flex; flex-direction:column; }
+.ar-list{ display:flex; flex-direction:column; gap:12px; padding-bottom:8px; }
+.ar-cat{ background:var(--card, #fff); border:1px solid var(--line, #e6e0d2); border-radius:16px; overflow:hidden; }
+.ar-cat-head{ display:flex; align-items:center; gap:10px; padding:10px 12px; background:var(--paper-2, #efe9dc); font-weight:700; }
+.ar-cat-name{ flex:1; }
+.ar-count{ font-size:13px; color:var(--muted, #8a857c); font-weight:500; }
+.ar-items{ display:flex; flex-direction:column; }
+.ar-item{ display:flex; align-items:center; gap:10px; padding:8px 12px; border-top:1px solid var(--line, #eee8dc); background:var(--card, #fff); }
+.ar-item.bought .ar-name{ color:var(--muted, #8a857c); text-decoration:line-through; }
+.ar-ic{ width:28px; height:28px; display:flex; align-items:center; justify-content:center; font-size:20px; }
+.ar-ic img{ width:28px; height:28px; object-fit:contain; }
+.ar-name{ flex:1; }
+.ar-handle{ touch-action:none; cursor:grab; font-size:22px; line-height:1; color:var(--muted, #8a857c); padding:6px 8px; margin:-6px -4px; user-select:none; -webkit-user-select:none; }
+.ar-lifted{ position:relative; z-index:2; box-shadow:0 8px 24px rgba(0,0,0,.18); opacity:.96; }
+.ar-cat.ar-lifted{ outline:2px solid var(--accent, #5B7553); }
+.ar-foot{ position:sticky; bottom:0; display:flex; gap:10px; justify-content:space-between; align-items:center; padding:12px 0 calc(8px + env(safe-area-inset-bottom,0px)); background:inherit; }
+.ar-foot .import-btn{ flex:1; }
+body.dark .ar-cat, body.dark .ar-item{ background:#252320; border-color:#34312c; }
+body.dark .ar-cat-head{ background:#2E2B27; }
