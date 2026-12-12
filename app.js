@@ -3027,6 +3027,7 @@ function suggestAlternative(base){
       const cards = document.querySelectorAll('.recipe-card');
       cards.forEach(c=>{
         if(c.querySelector('h3') && c.querySelector('h3').textContent.includes(best.name)){
+          if(c._fillBody) c._fillBody();
           c.classList.add('open');
           c.scrollIntoView({behavior:'smooth', block:'center'});
         }
@@ -3316,7 +3317,14 @@ function renderRecipes(){
         const subs = (SUBSTITUTES[m]||[]).filter(s=>fridge.has(s));
         return subs.length ? `${escHtml(m)} <span class="sub-hint">(אפשר: ${subs.map(escHtml).join('/')})</span>` : escHtml(m);
       }).join(', ')}</div>` : ''}
-      <div class="recipe-body">
+      <div class="recipe-body"></div>
+    `;
+    // The ingredients and steps are built only when the card is first opened — building them for all
+    // ~200 recipes up front made the recipe tabs slow to appear.
+    card._fillBody = ()=>{
+      if(card._filled) return;
+      card._filled = true;
+      card.querySelector('.recipe-body').innerHTML = `
         <h4>מצרכים</h4>
         <div class="ing-list">
           ${r.ingredients.map(i=>{
@@ -3335,10 +3343,11 @@ function renderRecipes(){
         <ol class="steps">${r.steps.map(s=>`<li>${escHtml(s)}</li>`).join('')}</ol>
         ${cardActionsHTML(r, r.missing)}
         ${!isFull && r.missing.length>0 ? `<button class="action-btn alt-btn" data-alt="${escAttr(r.name)}">💡 הצעו מתכון אלטרנטיבי דומה</button>` : ''}
-      </div>
-    `;
-    card.onclick = ()=> card.classList.toggle('open');
-    wireCardActions(card, r, r.missing);
+      `;
+      wireCardActions(card, r, r.missing);
+    };
+    card.onclick = ()=>{ card._fillBody(); card.classList.toggle('open'); };
+    wireCardActions(card, r, r.missing);          // the buttons on the card's head (category)
     el.appendChild(card);
   });
 }
@@ -3638,6 +3647,7 @@ function openRecipeCardByName(name){
   let card = find();
   if(!card){ clearAllRecipeFilters(); card = find(); }
   if(!card) return;
+  if(card._fillBody) card._fillBody();
   card.classList.add('open');
   if(card.scrollIntoView) card.scrollIntoView({ behavior:'smooth', block:'start' });
 }
@@ -4606,7 +4616,7 @@ document.addEventListener('pointerdown', (e)=>{
   document.body.dataset.recentTap = '1';
   setTimeout(()=>{ delete document.body.dataset.recentTap; }, 400);
 }, true);
-const APP_VERSION = 'v69';
+const APP_VERSION = 'v70';
 function closeShopAddBar(){
   const bar = document.getElementById('slAddBar');
   if(bar) bar.remove();
