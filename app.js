@@ -4427,16 +4427,23 @@ function renderShoppingPanel(){
     const qty = qtyOfShopItem(item);
     const note = ((list.notes)||{})[item] || '';
     const price = prefs.prices ? priceOfShopItem(item) : null;
-    const sub = [qty, note, price != null ? fmtPrice(price) : ''].filter(Boolean).join(' · ');
+    const sub = [note, price != null ? fmtPrice(price) : ''].filter(Boolean).join(' · ');
+    const subTile = [qty, note, price != null ? fmtPrice(price) : ''].filter(Boolean).join(' · ');
+    const qtyHtml = (!bought && qty) ? `<span class="sl-qty${openQtyItem === item ? ' open' : ''}" data-qty-item="${escAttr(item)}">
+            <button type="button" class="sl-qty-step" data-d="1" aria-label="עוד אחד">▲</button>
+            <button type="button" class="sl-qty-val" aria-label="כמות: ${escAttr(qty)} — לחצו כדי לשנות">${escHtml(qty)}</button>
+            <button type="button" class="sl-qty-step" data-d="-1" aria-label="אחד פחות">▼</button>
+          </span>` : '';
     if(prefs.view === 'visual') return `
         <button type="button" class="sl-tile${bought?' bought':''}" data-item="${escAttr(item)}">
           <span class="sl-tile-pic">${iconHtml(item)}${bought?'<span class="sl-tile-check">✓</span>':''}</span>
-          <span class="sl-tile-name">${escHtml(item)}</span>${sub?`<span class="sl-tile-sub">${escHtml(sub)}</span>`:''}
+          <span class="sl-tile-name">${escHtml(item)}</span>${subTile?`<span class="sl-tile-sub">${escHtml(subTile)}</span>`:''}
         </button>`;
     return `
         <div class="shop-item sl-row ${bought?'bought':''}" data-item="${escAttr(item)}">
           <button type="button" class="shop-check" aria-label="${bought?'ביטול סימון':'סימון כנקנה'}">${bought?'✓':''}</button>
           <div class="shop-item-name"><span class="sl-name">${escHtml(item)}</span>${sub?`<div class="shop-item-note">${escHtml(sub)}</div>`:''}</div>
+          ${qtyHtml}
           <button type="button" class="shop-item-icon" aria-label="שינוי קטגוריה">${iconHtml(item)}</button>
         </div>`;
   };
@@ -4494,6 +4501,24 @@ function renderShoppingPanel(){
       renderShoppingPanel();
     };
     row.querySelector('.shop-item-icon').onclick = (e)=>{ e.stopPropagation(); openCategoryPicker(item); };
+    const qb = row.querySelector('.sl-qty');
+    if(qb){
+      qb.querySelector('.sl-qty-val').onclick = (e)=>{
+        e.stopPropagation();
+        openQtyItem = openQtyItem === item ? null : item;
+        document.querySelectorAll('.sl-qty.open').forEach(x=>{ if(x !== qb) x.classList.remove('open'); });
+        qb.classList.toggle('open', openQtyItem === item);
+        armQtyClose();
+      };
+      qb.querySelectorAll('.sl-qty-step').forEach(b=> b.onclick = (e)=>{
+        e.stopPropagation();
+        const next = stepQtyText(qtyOfShopItem(item) || '1', +b.dataset.d);
+        setItemQuantity(item, next);
+        openQtyItem = next ? item : null;
+        renderShoppingPanel();
+        armQtyClose();
+      });
+    }
     row.onclick = ()=> openItemSheet(item);
   });
   // visual list: tap = bought / not bought, long-press = edit
@@ -4581,7 +4606,7 @@ document.addEventListener('pointerdown', (e)=>{
   document.body.dataset.recentTap = '1';
   setTimeout(()=>{ delete document.body.dataset.recentTap; }, 400);
 }, true);
-const APP_VERSION = 'v68';
+const APP_VERSION = 'v69';
 function closeShopAddBar(){
   const bar = document.getElementById('slAddBar');
   if(bar) bar.remove();
@@ -4795,6 +4820,12 @@ function openShopListsSettings(){
   setTimeout(()=>{ const t = document.getElementById('shopVisibleTitle'); if(t) t.scrollIntoView({ behavior:'smooth', block:'start' }); }, 120);
 }
 
+// the row whose quantity arrows are open (closes by itself after a few seconds)
+let openQtyItem = null;
+function armQtyClose(){
+  clearTimeout(armQtyClose._t);
+  armQtyClose._t = setTimeout(()=>{ openQtyItem = null; document.querySelectorAll('.sl-qty.open').forEach(x=>x.classList.remove('open')); }, 4000);
+}
 function wireShopToolbar(){
   const add = ()=>{
     const input = document.getElementById('shopAddInput');
@@ -4808,12 +4839,14 @@ function wireShopToolbar(){
       saveShoppingList();
       saveBought();
       const qty = norm(qtyInput ? qtyInput.value : '');
+      let newQty = '';
       if(qty) setItemQuantity(val, qty);
+      else if(already){ newQty = stepQtyText(qtyOfShopItem(val) || '1', 1); setItemQuantity(val, newQty); }   // already there → one more
       input.value = '';
       if(qtyInput) qtyInput.value = '';
       document.getElementById('shopAutocomplete').innerHTML = '';
       renderShoppingPanel();
-      showAddedToast(already ? `«${val}» כבר ברשימה` : `✓ הפריט «${val}» נוסף לרשימה`, 2500, true);
+      showAddedToast(already && newQty ? `«${val}» — הכמות עכשיו ${newQty}` : (already ? `«${val}» כבר ברשימה` : `✓ הפריט «${val}» נוסף לרשימה`), 2500, true);
     }
   };
   const btn = document.getElementById('shopAddBtn');
@@ -4852,7 +4885,7 @@ function wireShopToolbar(){
       renderAutocomplete('shopAutocomplete', e.target.value, (name)=>{
         input.value = name;
         add();
-      }, [...shoppingList]);
+      }, [...shoppingList].filter(i=>!boughtItems.has(i)));      // ✓ = still open in this list (tap → one more)
     });
   }
   const qtyInput = document.getElementById('shopAddQty');
