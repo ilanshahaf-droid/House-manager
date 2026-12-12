@@ -630,10 +630,17 @@ async function loadAccountData(){
 }
 // ---- quick start: the lists page is shown from the last known copy while the fresh data loads ----
 function listsOverviewCacheKey(){ return currentUser ? 'lists_overview_cache_' + currentUser.id : null; }
+// saved soon after any change, so the next launch shows every list exactly as it was left
+function scheduleOverviewCacheSave(){
+  clearTimeout(scheduleOverviewCacheSave._t);
+  scheduleOverviewCacheSave._t = setTimeout(saveListsOverviewCache, 700);
+}
 function saveListsOverviewCache(){
   const key = listsOverviewCacheKey();
   if(!key || !accountShoppingRows.length) return;
   try{
+    const act = rowById(activeShoppingRowId);
+    if(act){ syncLiveSetsIntoList(); act.payload = cloneJSON(shoppingLists); }   // the open list as it is right now
     const emails = {};
     const shopIds = new Set(accountShoppingRows.map(r=>r.id));            // only the shopping lists' people, for the lists page
     Object.keys(sharedEmailsCache).forEach(id=>{ const c = sharedEmailsCache[id]; if(c && !c.error && shopIds.has(id)) emails[id] = c.emails; });
@@ -649,8 +656,10 @@ function restoreListsOverviewCache(){
   try{
     const c = JSON.parse(localStorage.getItem(key) || 'null');
     if(!c || !Array.isArray(c.rows) || !c.rows.length) return false;
-    if(activeShoppingRowId && !c.rows.some(r=>r.id === activeShoppingRowId)) return false;
-    accountShoppingRows = c.rows;
+    accountShoppingRows = c.rows.slice();
+    // the open list's own copy (shopping_lists) is the freshest — make sure the cache doesn't override it
+    const act = accountShoppingRows.find(r=>r.id === activeShoppingRowId);
+    if(act){ syncLiveSetsIntoList(); act.payload = cloneJSON(shoppingLists); }
     if(!myHousehold && c.household){ myHousehold = c.household; householdMembers = c.members || []; }
     const shopIds = new Set(c.rows.map(r=>r.id));
     // shown right away, but marked "stale": anywhere that edits sharing asks the server again first
@@ -669,6 +678,7 @@ function prefetchShareEmails(){
   });
 }
 let shoppingPushTimer = null;
+let shoppingPushRowId = null;       // the list a push under way is writing
 let shoppingPushPending = false;    // local edits not yet sent — a refresh must not overwrite them
 let shoppingPushInFlight = false;
 let shoppingPushAgain = false;
@@ -680,6 +690,7 @@ async function pushShoppingRow(){
   if(shoppingPushInFlight){ shoppingPushAgain = true; return; }
   shoppingPushInFlight = true;
   const rowId = activeShoppingRowId;
+  shoppingPushRowId = rowId;
   let ok = false;
   let snap = null;     // what we send — taken while this row is the open one (the user may switch lists mid-push)
   try{
@@ -716,6 +727,7 @@ async function pushShoppingRow(){
         const r = rowById(rowId);
         if(r){ r.payload = cloneJSON(merged); r.updated_at = upd[0].updated_at || stamp; }
         try{ localStorage.setItem('shopping_base_' + rowId, JSON.stringify(merged)); }catch(e){}
+        scheduleOverviewCacheSave();
         break;
       }
       if(upd && upd.length){
@@ -1217,10 +1229,21 @@ let accountSyncProblem = false;
 async function initAccount(){
   if(!sbClient) return;
   pendingOAuthError = takeOAuthError();
+  // Show the lists saved on this phone right away, for whoever was signed in last — before asking the
+  // server (refreshing an old login can take seconds). Corrected below if the sign-in turns out different.
+  const early = storedSessionUser();
+  if(early && early.id){
+    currentUser = early;
+    if(restoreListsOverviewCache() && activeTab === 'shopping') renderShoppingPanel();
+  }
   // getSession() also finishes a Google sign-in: it reads the login details Google sent back in the address.
   const sres = await withTimeout(sbClient.auth.getSession(), 8000, null);
   const session = sres && sres.data ? sres.data.session : null;
   currentUser = session ? session.user : (sres ? null : storedSessionUser());
+  if(early && (!currentUser || currentUser.id !== early.id)){       // signed out / someone else: drop what we showed
+    accountShoppingRows = [];
+    if(activeTab === 'shopping') renderShoppingPanel();
+  }
   let cameFromGoogle = false;
   try{ cameFromGoogle = sessionStorage.getItem('oauth_pending') === '1'; sessionStorage.removeItem('oauth_pending'); }catch(e){}
   if(currentUser){
@@ -1328,11 +1351,13 @@ function saveShoppingList(){
   localStorage.setItem('shopping_lists', JSON.stringify(shoppingLists));
   pushSync();
   scheduleShoppingPush();
+  scheduleOverviewCacheSave();
 }
 function saveBought(){
   getActiveList().bought = [...boughtItems];
   getActiveList().items = [...shoppingList];
   reconcileRound(getActiveList());
+  scheduleOverviewCacheSave();
   localStorage.setItem('shopping_lists', JSON.stringify(shoppingLists));
   pushSync();
   scheduleShoppingPush();
@@ -3749,7 +3774,13 @@ async function refreshShoppingRowsCache(force){
     if(!rows || !rows.length) return;
     if(!accountShoppingRows.length){ loadAccountData().catch(()=>{}); return; }   // first load had failed — do it properly
     const before = JSON.stringify(accountShoppingRows.map(r=>[r.id, r.id===activeShoppingRowId ? null : r.payload]));
+    // a list we just left may still be sending its last edits: keep our newer copy of it until that's done
+    if(shoppingPushInFlight && shoppingPushRowId){
+      const mine = rowById(shoppingPushRowId), i = rows.findIndex(r=>r.id === shoppingPushRowId);
+      if(mine && i > -1) rows[i] = Object.assign({}, rows[i], { payload: mine.payload });
+    }
     accountShoppingRows = rows;
+    scheduleOverviewCacheSave();
     noticeNewSharedLists();
     const after = JSON.stringify(accountShoppingRows.map(r=>[r.id, r.id===activeShoppingRowId ? null : r.payload]));
     if(before !== after) refreshListPickers();
@@ -3780,6 +3811,7 @@ async function activateListRef(rowId, listId){
   }
   if(!row) return false;
   setTimeout(()=>{ refreshShoppingRowFromAccount(); }, 0);              // fetch the latest copy without making the user wait
+  scheduleOverviewCacheSave();
   try{ localStorage.setItem('active_shopping_list', listId); }catch(e){}
   activeListId = listId;
   applyShoppingRow(row);
@@ -4512,7 +4544,7 @@ document.addEventListener('pointerdown', (e)=>{
   document.body.dataset.recentTap = '1';
   setTimeout(()=>{ delete document.body.dataset.recentTap; }, 400);
 }, true);
-const APP_VERSION = 'v65';
+const APP_VERSION = 'v66';
 function closeShopAddBar(){
   const bar = document.getElementById('slAddBar');
   if(bar) bar.remove();
