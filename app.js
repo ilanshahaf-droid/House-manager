@@ -341,14 +341,14 @@ function mergeMap(b, l, s){
 function mergeOneList(b, l, s){
   const res = cloneJSON(s);
   Object.keys(l).forEach(k=>{
-    if(['items','bought','round','quantities','notes','addedBy','prices'].includes(k)) return;
+    if(['items','bought','round','quantities','notes','addedBy','prices','boughtAt'].includes(k)) return;
     if(JSON.stringify(l[k]) !== JSON.stringify(b[k])) res[k] = cloneJSON(l[k]);
   });
   res.items = mergeArr(b.items, l.items, s.items);
   const inList = new Set(res.items);
   res.bought = mergeArr(b.bought, l.bought, s.bought).filter(i=>inList.has(i));
   if(l.round || s.round || b.round) res.round = mergeArr(b.round, l.round, s.round).filter(i=>inList.has(i));
-  ['quantities','notes','addedBy','prices'].forEach(m=>{
+  ['quantities','notes','addedBy','prices','boughtAt'].forEach(m=>{
     if(!l[m] && !s[m] && !b[m]) return;
     const merged = mergeMap(b[m], l[m], s[m]);
     Object.keys(merged).forEach(k=>{ if(!inList.has(k)) delete merged[k]; });
@@ -1377,7 +1377,17 @@ function saveShoppingList(){
   scheduleShoppingPush();
   scheduleOverviewCacheSave();
 }
+// when each item was marked — the marked items are shown newest first
+function stampBoughtTimes(list){
+  if(!list) return;
+  const at = list.boughtAt = (list.boughtAt && typeof list.boughtAt === 'object') ? list.boughtAt : {};
+  const before = new Set(list.bought || []);
+  let t = Date.now();
+  boughtItems.forEach(i=>{ if(!before.has(i) || !at[i]) at[i] = t++; });      // newly marked (in the order marked)
+  Object.keys(at).forEach(i=>{ if(!boughtItems.has(i)) delete at[i]; });
+}
 function saveBought(){
+  stampBoughtTimes(getActiveList());
   getActiveList().bought = [...boughtItems];
   getActiveList().items = [...shoppingList];
   reconcileRound(getActiveList());
@@ -1971,7 +1981,7 @@ function clearBoughtInList(id){
     const bought = new Set(l.bought || []);
     l.items = (l.items || []).filter(i=>!bought.has(i));
     l.bought = [];
-    ['quantities','notes','addedBy','prices'].forEach(m=>{ if(l[m]) Object.keys(l[m]).forEach(k=>{ if(!l.items.includes(k)) delete l[m][k]; }); });
+    ['quantities','notes','addedBy','prices','boughtAt'].forEach(m=>{ if(l[m]) Object.keys(l[m]).forEach(k=>{ if(!l.items.includes(k)) delete l[m][k]; }); });
     localStorage.setItem('shopping_lists', JSON.stringify(shoppingLists));
     scheduleShoppingPush();
   }
@@ -4455,7 +4465,10 @@ function renderShoppingPanel(){
     html += `<button class="shop-checked-toggle" id="toggleCheckedBtn" aria-expanded="${showCheckedShop?'true':'false'}">
       <span class="sl-chev${showCheckedShop?' up':''}">⌄</span> ${showCheckedShop ? 'הסתרת פריטים שסומנו' : `הצגת פריטים שסומנו (${checkedCount})`}
     </button>`;
-    if(showCheckedShop) html += `<div class="${blockCls} sl-done">${sortItems(doneItems).map(itemRow).join('')}</div>`;
+    // most recently marked on top; items marked before this feature keep the order they were marked in
+    const at = list.boughtAt || {}, seq = [...boughtItems];
+    const doneSorted = doneItems.slice().sort((a,b)=> ((at[b]||0) - (at[a]||0)) || (seq.indexOf(b) - seq.indexOf(a)));
+    if(showCheckedShop) html += `<div class="${blockCls} sl-done">${doneSorted.map(itemRow).join('')}</div>`;
   }
 
   // Frequent items (history) not already on the list
@@ -4568,7 +4581,7 @@ document.addEventListener('pointerdown', (e)=>{
   document.body.dataset.recentTap = '1';
   setTimeout(()=>{ delete document.body.dataset.recentTap; }, 400);
 }, true);
-const APP_VERSION = 'v67';
+const APP_VERSION = 'v68';
 function closeShopAddBar(){
   const bar = document.getElementById('slAddBar');
   if(bar) bar.remove();
