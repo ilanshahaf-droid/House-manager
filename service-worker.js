@@ -1,4 +1,4 @@
-const CACHE_NAME = 'household-app-v66';
+const CACHE_NAME = 'household-app-v67';
 const APP_SHELL = [
   './',
   './index.html',

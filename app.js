@@ -1291,13 +1291,37 @@ function getAllKnownItems(){
   Object.keys(itemUsage).forEach(i=> map.set(i, itemUsage[i]));
   return [...map.entries()].map(([name,freq])=>({name,freq}));
 }
+// Word order doesn't matter: every word typed must begin one of the item's words
+// ("מוצרלה" finds "גבינת מוצרלה", and so does "מוצרלה גב").
+// 0 = no match, 2 = the whole name starts with what was typed (shown first), 1 = the words match in any order.
+function itemMatchScore(name, q){
+  if(!q) return 0;
+  if(name.startsWith(q)) return 2;
+  const words = name.split(/[\s\-־,/()]+/).filter(Boolean);
+  const qw = q.split(/\s+/).filter(Boolean);
+  const used = new Set();
+  for(const w of qw){
+    const i = words.findIndex((x, k)=> !used.has(k) && x.startsWith(w));
+    if(i < 0) return 0;
+    used.add(i);
+  }
+  return 1;
+}
 function getSuggestions(query){
   const q = norm(query);
   if(!q) return [];
   return getAllKnownItems()
-    .filter(it=> it.name.startsWith(q) && it.name !== q)
-    .sort((a,b)=> b.freq - a.freq || a.name.localeCompare(b.name,'he'))
-    .slice(0,6);
+    .map(it=>({ it, sc: it.name === q ? 0 : itemMatchScore(it.name, q) }))
+    .filter(x=> x.sc > 0)
+    .sort((a,b)=> b.sc - a.sc || b.it.freq - a.it.freq || a.it.name.length - b.it.name.length || a.it.name.localeCompare(b.it.name,'he'))
+    .reduce((acc, x, _i, all)=>{
+      // keep room for names where the word appears later ("רסק עגבניות" for "עגבניות")
+      if(acc.length) return acc;
+      const starts = all.filter(y=>y.sc === 2), other = all.filter(y=>y.sc === 1);
+      const pick = starts.slice(0, 5).concat(other.slice(0, 8 - Math.min(5, starts.length)));
+      return pick.concat(starts.slice(5)).slice(0, 8);
+    }, [])
+    .map(x=> x.it);
 }
 // listItems (optional): names already in the list being added to — shown first, alphabetically,
 // marked as "already there" so duplicates are obvious before you add them again.
@@ -1307,7 +1331,7 @@ function renderAutocomplete(containerId, query, onPick, listItems){
   const q = norm(query);
   if(!q){ el.innerHTML=''; return; }
   const already = (listItems||[])
-    .filter(n=> n.startsWith(q))
+    .filter(n=> itemMatchScore(n, q) > 0)
     .sort((a,b)=>a.localeCompare(b,'he'))
     .map(name=>({name, already:true}));
   const alreadyNames = new Set(already.map(i=>i.name));
@@ -4422,7 +4446,7 @@ function renderShoppingPanel(){
       ${nonEmpty.length > 1 ? `<button type="button" class="sl-cat" data-cat="${escAttr(cat)}" aria-label="עריכת הקטגוריה ${escAttr(cat)}">${escHtml(cat)}</button>` : ''}
       <div class="${blockCls}">${sortItems(groups[cat]).map(itemRow).join('')}</div>`).join('');
   };
-  const matches = (i)=> !q || i.includes(q);
+  const matches = (i)=> !q || i.includes(q) || itemMatchScore(i, q) > 0;
   const openItems = [...shoppingList].filter(i=>!boughtItems.has(i) && matches(i));
   const doneItems = [...shoppingList].filter(i=>boughtItems.has(i) && matches(i));
   html += openItems.length ? groupsHtml(openItems) : (q ? `<p class="shopping-empty">לא נמצא "${escHtml(q)}" ברשימה</p>` : '<p class="shopping-empty">✓ הכול נקנה!</p>');
@@ -4544,7 +4568,7 @@ document.addEventListener('pointerdown', (e)=>{
   document.body.dataset.recentTap = '1';
   setTimeout(()=>{ delete document.body.dataset.recentTap; }, 400);
 }, true);
-const APP_VERSION = 'v66';
+const APP_VERSION = 'v67';
 function closeShopAddBar(){
   const bar = document.getElementById('slAddBar');
   if(bar) bar.remove();
