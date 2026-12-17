@@ -1595,9 +1595,9 @@ function refRoundStats(ref){
   if(ref.rowId === activeShoppingRowId && ref.listId === activeListId) return roundStatsOf(ref.list, [...shoppingList], boughtItems);
   return roundStatsOf(ref.list, ref.list.items || [], new Set(ref.list.bought || []));
 }
-// "marked/total" of the current round; once everything is bought the round resets to 0/0
+// the number of items still to buy (the bar still shows the round's progress)
 function roundLabel(st){
-  return st.open ? `${st.done}/${st.total}` : '0/0';
+  return String(st.open || 0);
 }
 function listStats(id){
   const l = shoppingLists[id] || {};
@@ -4616,7 +4616,7 @@ document.addEventListener('pointerdown', (e)=>{
   document.body.dataset.recentTap = '1';
   setTimeout(()=>{ delete document.body.dataset.recentTap; }, 400);
 }, true);
-const APP_VERSION = 'v70';
+const APP_VERSION = 'v71';
 function closeShopAddBar(){
   const bar = document.getElementById('slAddBar');
   if(bar) bar.remove();
