@@ -977,7 +977,7 @@ async function renderSharedList(containerId, rowId, force){
 }
 async function doLogout(){
   await withTimeout(disablePush(true), 4000, null);   // sign-out: unregister from this account, keep the device's choice
-  const out = await withTimeout(sbClient.auth.signOut(), 5000, 'timeout');
+  const out = await withTimeout(sbClient.auth.signOut({ scope: 'local' }), 5000, 'timeout');   // this device only — other apps on the same account stay signed in
   if(out === 'timeout' || (out && out.error)){                   // server unreachable — sign out on this device anyway
     await withTimeout(sbClient.auth.signOut({ scope: 'local' }), 3000, null);
     try{ Object.keys(localStorage).filter(k=>/^sb-.*-auth-token$/.test(k)).forEach(k=>localStorage.removeItem(k)); }catch(e){}
@@ -1226,6 +1226,7 @@ function storedSessionUser(){
   }catch(e){ return null; }
 }
 let accountSyncProblem = false;
+let sessionLost = false;   // was signed in on this phone, but the login is no longer valid (e.g. signed out from another app)
 async function initAccount(){
   if(!sbClient) return;
   pendingOAuthError = takeOAuthError();
@@ -1240,6 +1241,7 @@ async function initAccount(){
   const sres = await withTimeout(sbClient.auth.getSession(), 8000, null);
   const session = sres && sres.data ? sres.data.session : null;
   currentUser = session ? session.user : (sres ? null : storedSessionUser());
+  sessionLost = !!(early && early.id && sres && !session);
   if(early && (!currentUser || currentUser.id !== early.id)){       // signed out / someone else: drop what we showed
     accountShoppingRows = [];
     if(activeTab === 'shopping') renderShoppingPanel();
@@ -4342,7 +4344,8 @@ function renderShoppingOverview(el){
         <div class="ov-progress"><span class="ov-bar"><i style="width:${pct}%"></i></span>${st.open ? `<span class="ov-frac"><b>${st.open}</b> לקנייה</span>` : `<span class="ov-frac done">${st.any ? '✓ הכול נקנה' : 'רשימה ריקה'}</span>`}</div>
       </div>`;
   }).join('');
-  const ovHtml = `
+  const lostNote = (sessionLost && !currentUser) ? `<button type="button" class="ov-login-note" id="ovLoginNote"><b>🔒 החיבור לחשבון נותק</b><span>כדי לראות את כל הרשימות צריך להתחבר מחדש · לחצו כאן</span></button>` : '';
+  const ovHtml = `${lostNote}
     <div class="ov-list">${cards}</div>
     ${hiddenN ? `<button type="button" class="ov-hidden-note" id="ovHiddenNote">${hiddenN === 1 ? 'רשימה אחת מוסתרת' : hiddenN + ' רשימות מוסתרות'} · הצגה בהגדרות</button>` : ''}
     <button type="button" class="ov-fab" id="ovNewBtn" aria-label="רשימה חדשה">+</button>`;
@@ -4360,6 +4363,8 @@ function renderShoppingOverview(el){
   el.querySelector('#ovNewBtn').onclick = createShoppingList;
   const hn = el.querySelector('#ovHiddenNote');
   if(hn) hn.onclick = openShopListsSettings;
+  const ln = el.querySelector('#ovLoginNote');
+  if(ln) ln.onclick = ()=>{ switchTab('settings'); openSettingsTopic('accountBox'); };
   renderShopManageBox();
 }
 
@@ -4616,7 +4621,7 @@ document.addEventListener('pointerdown', (e)=>{
   document.body.dataset.recentTap = '1';
   setTimeout(()=>{ delete document.body.dataset.recentTap; }, 400);
 }, true);
-const APP_VERSION = 'v72';
+const APP_VERSION = 'v73';
 function closeShopAddBar(){
   const bar = document.getElementById('slAddBar');
   if(bar) bar.remove();
