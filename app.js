@@ -4339,7 +4339,7 @@ function renderShoppingOverview(el){
           ${shareBtn}
           <button type="button" class="ov-menu" data-id="${escAttr(id)}" data-row="${escAttr(ref.rowId||'')}" aria-label="אפשרויות הרשימה">⋮</button>
         </div>
-        <div class="ov-progress"><span class="ov-bar"><i style="width:${pct}%"></i></span><span class="ov-frac" dir="ltr">${roundLabel(st)}</span></div>
+        <div class="ov-progress"><span class="ov-bar"><i style="width:${pct}%"></i></span>${st.open ? `<span class="ov-frac"><b>${st.open}</b> לקנייה</span>` : `<span class="ov-frac done">${st.any ? '✓ הכול נקנה' : 'רשימה ריקה'}</span>`}</div>
       </div>`;
   }).join('');
   const ovHtml = `
@@ -4616,7 +4616,7 @@ document.addEventListener('pointerdown', (e)=>{
   document.body.dataset.recentTap = '1';
   setTimeout(()=>{ delete document.body.dataset.recentTap; }, 400);
 }, true);
-const APP_VERSION = 'v71';
+const APP_VERSION = 'v72';
 function closeShopAddBar(){
   const bar = document.getElementById('slAddBar');
   if(bar) bar.remove();
