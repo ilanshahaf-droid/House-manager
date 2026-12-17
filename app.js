@@ -341,7 +341,7 @@ function mergeMap(b, l, s){
 function mergeOneList(b, l, s){
   const res = cloneJSON(s);
   Object.keys(l).forEach(k=>{
-    if(['items','bought','round','quantities','notes','addedBy','prices','boughtAt'].includes(k)) return;
+    if(['items','bought','round','quantities','notes','addedBy','prices','boughtAt','usage'].includes(k)) return;
     if(JSON.stringify(l[k]) !== JSON.stringify(b[k])) res[k] = cloneJSON(l[k]);
   });
   res.items = mergeArr(b.items, l.items, s.items);
@@ -354,6 +354,15 @@ function mergeOneList(b, l, s){
     Object.keys(merged).forEach(k=>{ if(!inList.has(k)) delete merged[k]; });
     res[m] = merged;
   });
+  // how often each item was added to this list: counts added on this device since the last sync are added on top of the server's
+  if(l.usage || s.usage){
+    const u = Object.assign({}, s.usage || {});
+    Object.keys(l.usage || {}).forEach(k=>{
+      const extra = (l.usage[k] || 0) - ((b.usage || {})[k] || 0);
+      if(extra > 0) u[k] = (u[k] || 0) + extra;
+    });
+    res.usage = u;
+  }
   return res;
 }
 // base = common ancestor, local = this device, server = latest stored copy
@@ -1361,6 +1370,7 @@ function myDisplayName(){
 }
 function saveShoppingList(){
   const list = getActiveList();
+  bumpListUsage(list);
   if(currentUser){
     const prev = new Set(list.items || []);
     if(!list.addedBy) list.addedBy = {};
@@ -1378,6 +1388,28 @@ function saveShoppingList(){
   pushSync();
   scheduleShoppingPush();
   scheduleOverviewCacheSave();
+}
+// "frequently used" is kept per list: every item added to a list (or put back from bought) counts for that list only
+function bumpListUsage(list){
+  if(!list) return;
+  if(!list.usage || typeof list.usage !== 'object'){
+    list.usage = {};
+    (list.items || []).forEach(i=>{ list.usage[i] = 1; });   // a list's first time: start from what it already holds
+  }
+  const prevItems = new Set(list.items || []), prevBought = new Set(list.bought || []);
+  shoppingList.forEach(i=>{
+    if(!prevItems.has(i) || (prevBought.has(i) && !boughtItems.has(i))) list.usage[i] = (list.usage[i] || 0) + 1;
+  });
+}
+function listFrequentItems(list, skip){
+  const u = (list && list.usage) || {};
+  const seed = (list && !list.usage) ? (list.items || []) : [];
+  const all = new Map(Object.entries(u));
+  seed.forEach(i=>{ if(!all.has(i)) all.set(i, 1); });
+  return [...all.entries()].map(([name,freq])=>({name,freq}))
+    .filter(it => it.freq > 0 && !(skip && skip.has(it.name)))
+    .sort((a,b)=> b.freq - a.freq || a.name.localeCompare(b.name,'he'))
+    .slice(0, 12);
 }
 // when each item was marked — the marked items are shown newest first
 function stampBoughtTimes(list){
@@ -4420,10 +4452,7 @@ function renderShoppingPanel(){
 
   if(shoppingList.size===0){
     html += '<p class="shopping-empty">הרשימה ריקה — לחצו על "הוספה" או הוסיפו מצרכים חסרים ממתכון</p>';
-    html += freqHtml(getAllKnownItems()
-      .filter(it => it.freq > 0)
-      .sort((a,b)=> b.freq - a.freq || a.name.localeCompare(b.name,'he'))
-      .slice(0, 12));
+    html += freqHtml(listFrequentItems(list));
     html += shopAddFabHtml();
     el.innerHTML = html;
     wireListPageChrome();
@@ -4494,10 +4523,7 @@ function renderShoppingPanel(){
   }
 
   // Frequent items (history) not already on the list
-  html += freqHtml(getAllKnownItems()
-    .filter(it => it.freq > 0 && !shoppingList.has(it.name))
-    .sort((a,b)=> b.freq - a.freq || a.name.localeCompare(b.name,'he'))
-    .slice(0, 12));
+  html += freqHtml(listFrequentItems(list, shoppingList));
 
   html += shopAddFabHtml();
   el.innerHTML = html;
@@ -4621,7 +4647,7 @@ document.addEventListener('pointerdown', (e)=>{
   document.body.dataset.recentTap = '1';
   setTimeout(()=>{ delete document.body.dataset.recentTap; }, 400);
 }, true);
-const APP_VERSION = 'v73';
+const APP_VERSION = 'v74';
 function closeShopAddBar(){
   const bar = document.getElementById('slAddBar');
   if(bar) bar.remove();
