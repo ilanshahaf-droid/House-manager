@@ -1419,7 +1419,46 @@ function stampBoughtTimes(list){
   let t = Date.now();
   boughtItems.forEach(i=>{ if(!before.has(i) || !at[i]) at[i] = t++; });      // newly marked (in the order marked)
   Object.keys(at).forEach(i=>{ if(!boughtItems.has(i)) delete at[i]; });
+  // recurring items: once bought, they come back to the list after their waiting time
+  const rec = list.recurring || {};
+  if(Object.keys(rec).length || list.recurDue){
+    const due = list.recurDue = (list.recurDue && typeof list.recurDue === 'object') ? list.recurDue : {};
+    boughtItems.forEach(i=>{ if(rec[i] && !before.has(i)) due[i] = Date.now() + rec[i] * DAY_MS; });
+    before.forEach(i=>{ if(!boughtItems.has(i) && shoppingList.has(i)) delete due[i]; });   // unmarked by hand → not bought after all
+  }
 }
+const DAY_MS = 24 * 60 * 60 * 1000;
+const RECUR_CHOICES = [[0,'לא חוזר'],[1,'אחרי יום'],[2,'אחרי יומיים'],[3,'אחרי 3 ימים'],[7,'אחרי שבוע'],[14,'אחרי שבועיים'],[30,'אחרי חודש']];
+function recurLabel(days){ const c = RECUR_CHOICES.find(x=>x[0]===days); return c ? c[1] : `אחרי ${days} ימים`; }
+// Puts back every recurring item whose waiting time is over (in every list). Returns true if something came back.
+function applyRecurringItems(){
+  const now = Date.now();
+  let changedActive = false, changedAny = false;
+  Object.entries(shoppingLists).forEach(([id, l])=>{
+    if(!l || !l.recurDue) return;
+    const back = Object.keys(l.recurDue).filter(i=> l.recurDue[i] <= now);
+    if(!back.length) return;
+    back.forEach(i=>{
+      delete l.recurDue[i];
+      if(!(l.recurring || {})[i]) return;                       // stopped being recurring meanwhile
+      if(id === activeListId){ shoppingList.add(i); boughtItems.delete(i); changedActive = true; }
+      else {
+        l.items = l.items || []; l.bought = (l.bought || []).filter(x=>x!==i);
+        if(!l.items.includes(i)) l.items.push(i);
+        if(l.boughtAt) delete l.boughtAt[i];
+        reconcileRound(l);
+      }
+    });
+    changedAny = true;
+  });
+  if(changedActive){ saveShoppingList(); saveBought(); }
+  else if(changedAny){ localStorage.setItem('shopping_lists', JSON.stringify(shoppingLists)); scheduleShoppingPush(); scheduleOverviewCacheSave(); }
+  if(changedAny) refreshShoppingViews();
+  return changedAny;
+}
+document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState === 'visible') setTimeout(applyRecurringItems, 1500); });
+setInterval(()=>{ if(document.visibilityState === 'visible') applyRecurringItems(); }, 10 * 60 * 1000);
+setTimeout(applyRecurringItems, 3000);
 function saveBought(){
   stampBoughtTimes(getActiveList());
   getActiveList().bought = [...boughtItems];
@@ -1826,6 +1865,8 @@ function applyItemEdits(item, e){
     if(boughtItems.has(item)){ boughtItems.delete(item); boughtItems.add(e.name); }
     list.prices = list.prices || {};
     moveKey(list.quantities); moveKey(list.notes); moveKey(list.prices);
+    if(list.recurring) moveKey(list.recurring);
+    if(list.recurDue) moveKey(list.recurDue);
     if(categoryOverrides[item] && !categoryOverrides[e.name]) setCategoryOverride(e.name, categoryOverrides[item]);
     if(iconOverrides[item] && !iconOverrides[e.name]) setIconOverride(e.name, iconOverrides[item]);
     name = e.name;
@@ -1849,8 +1890,26 @@ function deleteShopItem(item){
   if(list.quantities) delete list.quantities[item];
   if(list.notes) delete list.notes[item];
   if(list.prices) delete list.prices[item];
+  if(list.recurring) delete list.recurring[item];
+  if(list.recurDue) delete list.recurDue[item];
   saveShoppingList();
   saveBought();
+}
+function setItemRecurring(item, days){
+  const list = getActiveList();
+  const was = (list.recurring || {})[item] || 0;
+  if(was === days) return;
+  list.recurring = list.recurring || {};
+  if(days) list.recurring[item] = days; else delete list.recurring[item];
+  list.recurDue = list.recurDue || {};
+  if(!days) delete list.recurDue[item];
+  else if(boughtItems.has(item)){                       // already bought: count from when it was marked
+    const at = (list.boughtAt || {})[item] || Date.now();
+    list.recurDue[item] = at + days * DAY_MS;
+  }
+  localStorage.setItem('shopping_lists', JSON.stringify(shoppingLists));
+  scheduleShoppingPush();
+  applyRecurringItems();
 }
 function openItemSheet(item){
   const list = getActiveList();
@@ -1871,6 +1930,9 @@ function openItemSheet(item){
     <textarea id="isNote" rows="2" placeholder="למשל: בלי סוכר, או מה שבמבצע" aria-label="הערה">${escHtml(note0)}</textarea>
     <div class="is-label">מחיר (₪, לא חובה)</div>
     <input id="isPrice" type="text" inputmode="decimal" value="${escAttr(priceOfShopItem(item) != null ? String(priceOfShopItem(item)) : '')}" placeholder="למשל: 12.90" aria-label="מחיר" class="is-price">
+    <div class="is-label">🔁 פריט חוזר</div>
+    <div class="is-recur" id="isRecur">${RECUR_CHOICES.map(([d,l])=>`<button type="button" data-d="${d}" class="${((list.recurring||{})[item]||0)===d?'on':''}">${l}</button>`).join('')}</div>
+    <div class="is-recur-hint" id="isRecurHint"></div>
     <div class="is-label">קטגוריה</div>
     <button type="button" class="is-cat-btn" id="isCat"><span id="isCatLabel"></span><span class="is-cat-arrow">‹</span></button>
     <div class="is-label">אייקון משלכם (אימוג׳י, לא חובה)</div>
@@ -1881,6 +1943,13 @@ function openItemSheet(item){
       <button type="button" class="is-del" id="isDel" aria-label="מחיקת הפריט">🗑</button>
     </div>`);
   const $ = (id)=> ov.querySelector('#' + id);
+  let recurDays = (list.recurring || {})[item] || 0;
+  const paintRecur = ()=>{
+    $('isRecur').querySelectorAll('button').forEach(b=> b.classList.toggle('on', +b.dataset.d === recurDays));
+    $('isRecurHint').textContent = recurDays ? `אחרי שסימנתם שנקנה, הפריט יחזור לרשימה לבד ${recurLabel(recurDays)}.` : '';
+  };
+  paintRecur();
+  $('isRecur').querySelectorAll('button').forEach(b=> b.onclick = ()=>{ recurDays = +b.dataset.d; paintRecur(); });
   const paintCat = ()=>{ const c = catOf(item); $('isCatLabel').innerHTML = `${categoryIconHtml(c)}  ${escHtml(c)}`; };
   paintCat();
   $('isClose').onclick = ()=> ov.remove();
@@ -1897,6 +1966,7 @@ function openItemSheet(item){
     if(!name){ $('isError').textContent = 'אי אפשר להשאיר שם ריק.'; return; }
     const res = applyItemEdits(item, { name, qty: norm(qtyInput.value), note: norm($('isNote').value), icon: norm($('isIconInput').value), price: norm($('isPrice').value) });
     if(!res.ok){ $('isError').textContent = 'פריט בשם הזה כבר קיים ברשימה.'; return; }
+    setItemRecurring(name, recurDays);
     ov.remove();
     refreshShoppingViews();
     renderItemGrid();
@@ -4486,7 +4556,7 @@ function renderShoppingPanel(){
     return `
         <div class="shop-item sl-row ${bought?'bought':''}" data-item="${escAttr(item)}">
           <button type="button" class="shop-check" aria-label="${bought?'ביטול סימון':'סימון כנקנה'}">${bought?'✓':''}</button>
-          <div class="shop-item-name"><span class="sl-name">${escHtml(item)}</span>${sub?`<div class="shop-item-note">${escHtml(sub)}</div>`:''}</div>
+          <div class="shop-item-name"><span class="sl-name">${escHtml(item)}</span>${(list.recurring||{})[item] ? `<span class="sl-recur" title="פריט חוזר · ${escAttr(recurLabel(list.recurring[item]))}">🔁</span>` : ''}${sub?`<div class="shop-item-note">${escHtml(sub)}</div>`:''}</div>
           ${qtyHtml}
           <button type="button" class="shop-item-icon" aria-label="שינוי קטגוריה">${iconHtml(item)}</button>
         </div>`;
@@ -4647,7 +4717,7 @@ document.addEventListener('pointerdown', (e)=>{
   document.body.dataset.recentTap = '1';
   setTimeout(()=>{ delete document.body.dataset.recentTap; }, 400);
 }, true);
-const APP_VERSION = 'v74';
+const APP_VERSION = 'v75';
 function closeShopAddBar(){
   const bar = document.getElementById('slAddBar');
   if(bar) bar.remove();

@@ -2602,3 +2602,10 @@ body.dark .ar-cat-head{ background:#2E2B27; }
 .sl-qty.open .sl-qty-step{ display:inline-flex; align-items:center; justify-content:center; }
 .sl-qty.open{ gap:6px; }
 .sl-qty-step:active, .sl-qty-val:active{ transform:scale(.92); }
+
+/* recurring items */
+.is-recur{ display:flex; flex-wrap:wrap; gap:6px; }
+.is-recur button{ border:1.5px solid var(--line, #ddd); background:transparent; color:inherit; border-radius:100px; padding:6px 12px; font:inherit; font-size:14px; cursor:pointer; }
+.is-recur button.on{ background:#5B8DEF; border-color:#5B8DEF; color:#fff; font-weight:600; }
+.is-recur-hint{ font-size:13px; opacity:.7; margin-top:6px; min-height:1px; }
+.sl-recur{ font-size:13px; margin-inline-start:6px; opacity:.75; }
