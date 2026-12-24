@@ -2164,6 +2164,8 @@ function openListOptionsSheet(){
       <button type="button" class="lo-row" id="loRename"><span class="lo-ic">✏️</span>שינוי שם הרשימה</button>
       <button type="button" class="lo-row lo-sep" id="loShare"><span class="lo-ic">👤</span>שיתוף</button>
     </div>
+    <div class="lo-card"><button type="button" class="lo-row" id="loReceipt"><span class="lo-ic">🧾</span>צילום קבלה</button>
+      <button type="button" class="lo-row lo-sep" id="loSpend"><span class="lo-ic">📊</span>כמה הוצאנו על קניות</button></div>
     <div class="lo-card"><label class="lo-row lo-switch"><span class="lo-ic">🏷️</span>הצגת מחירים<input type="checkbox" id="loPrices" ${p.prices?'checked':''}><span class="lo-tog"></span></label></div>
     <div class="lo-card">
       <button type="button" class="lo-row" id="loUncheck" ${bought?'':'disabled'}><span class="lo-ic">🔄</span>ביטול הסימון של כל הפריטים</button>
@@ -2177,6 +2179,8 @@ function openListOptionsSheet(){
   $('loSort').onclick = ()=>{ const d = $('loSorts'); d.hidden = !d.hidden; };
   ov.querySelectorAll('.lo-sort').forEach(b=> b.onclick = ()=>{ setListPrefs({ sort: b.dataset.s }); close(); renderShoppingPanel(); });
   $('loArrange').onclick = ()=>{ close(); openArrangeSheet(); };
+  $('loReceipt').onclick = ()=>{ close(); openReceiptScan(); };
+  $('loSpend').onclick = ()=>{ close(); openSpendSheet(); };
   $('loRename').onclick = ()=>{ close(); renameShoppingList(activeListId); };
   $('loShare').onclick = ()=>{ close(); openListShareSheet(activeShoppingRowId, activeListId); };
   $('loPrices').onchange = (e)=>{ setListPrefs({ prices: e.target.checked }); renderShoppingPanel(); };
@@ -4449,6 +4453,7 @@ function renderShoppingOverview(el){
   const lostNote = (sessionLost && !currentUser) ? `<button type="button" class="ov-login-note" id="ovLoginNote"><b>🔒 החיבור לחשבון נותק</b><span>כדי לראות את כל הרשימות צריך להתחבר מחדש · לחצו כאן</span></button>` : '';
   const ovHtml = `${lostNote}
     <div class="ov-list">${cards}</div>
+    ${monthSpendHtml()}
     ${hiddenN ? `<button type="button" class="ov-hidden-note" id="ovHiddenNote">${hiddenN === 1 ? 'רשימה אחת מוסתרת' : hiddenN + ' רשימות מוסתרות'} · הצגה בהגדרות</button>` : ''}
     <button type="button" class="ov-fab" id="ovNewBtn" aria-label="רשימה חדשה">+</button>`;
   if(el._ovHtml === ovHtml && el.querySelector('.ov-list')){ renderShopManageBox(); return; }
@@ -4465,6 +4470,7 @@ function renderShoppingOverview(el){
   el.querySelector('#ovNewBtn').onclick = createShoppingList;
   const hn = el.querySelector('#ovHiddenNote');
   if(hn) hn.onclick = openShopListsSettings;
+  const spb = el.querySelector('#ovSpend'); if(spb) spb.onclick = openSpendSheet;
   const ln = el.querySelector('#ovLoginNote');
   if(ln) ln.onclick = ()=>{ switchTab('settings'); openSettingsTopic('accountBox'); };
   renderShopManageBox();
@@ -4494,6 +4500,7 @@ function renderShoppingPanel(){
   if(listSearchOpen){
     html += `<div class="sl-searchbar"><input type="search" id="slSearch" placeholder="חיפוש ברשימה..." value="${escAttr(listSearchQ)}" autocomplete="off"><button type="button" class="sl-search-x" id="slSearchClose" aria-label="סגירת החיפוש">×</button></div>`;
   }
+  html += cartEstimateHtml();
   if(prefs.prices && totalN){
     let all = 0, left = 0, missing = 0;
     [...shoppingList].forEach(i=>{ const p = priceOfShopItem(i); if(p == null){ missing++; return; } all += p; if(!boughtItems.has(i)) left += p; });
@@ -4592,12 +4599,16 @@ function renderShoppingPanel(){
     if(showCheckedShop) html += `<div class="${blockCls} sl-done">${doneSorted.map(itemRow).join('')}</div>`;
   }
 
+  // back from the shop? a receipt marks what was bought and saves the prices
+  if(totalN) html += `<button type="button" class="sl-receipt" id="slReceipt">🧾 חזרתם מהקנייה? צלמו את הקבלה</button>`;
   // Frequent items (history) not already on the list
   html += freqHtml(listFrequentItems(list, shoppingList));
 
   html += shopAddFabHtml();
   el.innerHTML = html;
   wireListPageChrome();
+  wireCartEstimate(el);
+  const rcb = el.querySelector('#slReceipt'); if(rcb) rcb.onclick = openReceiptScan;
   renderShopManageBox();
   el.querySelectorAll('.sl-cat[data-cat]').forEach(b=>{ b.onclick = ()=> openCategoryEditor(b.dataset.cat, ()=> renderShoppingPanel()); });
 
@@ -4717,7 +4728,7 @@ document.addEventListener('pointerdown', (e)=>{
   document.body.dataset.recentTap = '1';
   setTimeout(()=>{ delete document.body.dataset.recentTap; }, 400);
 }, true);
-const APP_VERSION = 'v75';
+const APP_VERSION = 'v76';
 function closeShopAddBar(){
   const bar = document.getElementById('slAddBar');
   if(bar) bar.remove();
@@ -7206,3 +7217,255 @@ if('serviceWorker' in navigator){
   d.textContent = 'גרסה ' + APP_VERSION;
   t.appendChild(d);
 })();
+
+// =====================================================================
+//  🛒 How much the shopping will cost · 🧾 receipt scan · 📊 monthly spending + "מנהל התקציב שלי"
+// =====================================================================
+// quantity text → how many times the price counts ("2" → 2, "500 גרם" → 0.5 when the price is per kg, "1.5 ק״ג" → 1.5)
+function qtyFactor(q){
+  const m = String(q || '').replace(',', '.').match(/(\d+(?:\.\d+)?)\s*(.*)/);
+  if(!m) return 1;
+  const n = parseFloat(m[1]); const unit = m[2] || '';
+  if(!(n > 0)) return 1;
+  if(/גר|גרם|ג'|ג׳|^g/i.test(unit) && !/ק/.test(unit)) return n / 1000;
+  return n;
+}
+// the expected cost of what is still open in the active list
+function cartEstimate(){
+  let sum = 0, priced = 0, missing = 0;
+  [...shoppingList].forEach(i=>{
+    if(boughtItems.has(i)) return;
+    const p = priceOfShopItem(i);
+    if(p == null){ missing++; return; }
+    sum += p * qtyFactor(qtyOfShopItem(i)); priced++;
+  });
+  return { sum, priced, missing };
+}
+function cartEstimateHtml(){
+  const e = cartEstimate();
+  if(!e.priced) return '';
+  return `<button type="button" class="sl-estimate" id="slEstimate">
+      <span class="sl-est-main">🛒 הקנייה תעלה בערך <b>${fmtPrice(e.sum)}</b></span>
+      ${e.missing ? `<span class="sl-est-miss">${e.missing === 1 ? 'פריט אחד' : e.missing + ' פריטים'} בלי מחיר · צלמו קבלה כדי להשלים</span>` : ''}
+    </button>`;
+}
+function wireCartEstimate(root){
+  const b = root.querySelector('#slEstimate');
+  if(b) b.onclick = ()=>{
+    const e = cartEstimate();
+    const rows = [...shoppingList].filter(i=>!boughtItems.has(i)).map(i=>{
+      const p = priceOfShopItem(i), f = qtyFactor(qtyOfShopItem(i));
+      return `<div class="est-row"><span>${escHtml(i)}${qtyOfShopItem(i) ? ` <small>× ${escHtml(qtyOfShopItem(i))}</small>` : ''}</span><b>${p == null ? '<span class="est-none">אין מחיר</span>' : fmtPrice(p * f)}</b></div>`;
+    }).join('');
+    const ov = openSheet('estSheet', `
+      <div class="sheet-head"><h3>🛒 כמה זה יעלה</h3><button type="button" class="sheet-x" id="esClose" aria-label="סגירה">×</button></div>
+      <div class="est-total">בערך <b>${fmtPrice(e.sum)}</b>${e.missing ? ` · ועוד ${e.missing} בלי מחיר` : ''}</div>
+      <div class="est-list">${rows}</div>
+      <p class="est-hint">לפי המחירים ששמורים לפריטים (מעריכת פריט או מקבלות שצילמתם), כפול הכמות.</p>`);
+    ov.querySelector('#esClose').onclick = ()=> ov.remove();
+  };
+}
+
+// ---- Gemini key (stays on this phone). Uses the key of "מנהל התקציב שלי" too, when it is a Gemini key on this phone. ----
+function geminiKey(){
+  const own = localStorage.getItem('btw_gemini_key') || '';
+  if(own) return own;
+  const prov = localStorage.getItem('budgetCoachApiProvider') || 'gemini';
+  return prov === 'gemini' ? (localStorage.getItem('budgetCoachApiKey') || '') : '';
+}
+const GEMINI_MODEL = 'gemini-3.6-flash';
+function askGeminiKey(onSaved){
+  const ov = openSheet('gkSheet', `
+    <div class="sheet-head"><h3>🔑 מפתח לקריאת קבלות</h3><button type="button" class="sheet-x" id="gkClose" aria-label="סגירה">×</button></div>
+    <p class="rc-p">כדי לקרוא קבלות האפליקציה משתמשת ב-Gemini של Google. צריך מפתח חינמי, פעם אחת:</p>
+    <ol class="rc-steps"><li>נכנסים ל-<a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> עם חשבון Google</li><li>לוחצים "Create API key" ומעתיקים</li><li>מדביקים כאן</li></ol>
+    <input id="gkInput" type="password" dir="ltr" placeholder="AIza..." autocomplete="off" class="rc-input">
+    <div class="is-error" id="gkErr"></div>
+    <button type="button" class="is-done" id="gkSave">שמירה</button>
+    <p class="rc-small">המפתח נשמר רק בטלפון הזה.</p>`);
+  ov.querySelector('#gkClose').onclick = ()=> ov.remove();
+  ov.querySelector('#gkSave').onclick = ()=>{
+    const v = ov.querySelector('#gkInput').value.trim();
+    if(v.length < 20){ ov.querySelector('#gkErr').textContent = 'המפתח נראה קצר מדי.'; return; }
+    localStorage.setItem('btw_gemini_key', v); ov.remove(); if(onSaved) onSaved();
+  };
+}
+
+// ---- reading the file: photos are shrunk before sending; PDFs go as they are ----
+function fileToInline(file){
+  return new Promise((resolve, reject)=>{
+    if(file.type === 'application/pdf'){
+      if(file.size > 15 * 1024 * 1024) return reject(new Error('הקובץ גדול מדי (עד 15MB).'));
+      const r = new FileReader();
+      r.onload = ()=> resolve({ mime: 'application/pdf', data: String(r.result).split(',')[1] });
+      r.onerror = ()=> reject(new Error('לא הצלחתי לקרוא את הקובץ.'));
+      r.readAsDataURL(file); return;
+    }
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = ()=>{
+      const max = 2000, s = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas'); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve({ mime: 'image/jpeg', data: c.toDataURL('image/jpeg', 0.85).split(',')[1] });
+    };
+    img.onerror = ()=>{ URL.revokeObjectURL(url); reject(new Error('לא הצלחתי לפתוח את התמונה.')); };
+    img.src = url;
+  });
+}
+async function readReceiptWithGemini(inline, listNames){
+  const key = geminiKey();
+  const prompt = `This is a shopping receipt from Israel (Hebrew). Read it and return ONLY JSON in this shape:
+{"store": string|null, "date": "YYYY-MM-DD"|null, "total": number|null, "items": [{"name": string, "qty": number, "unit_price": number|null, "line_total": number, "match": string|null}]}
+Rules:
+- "total" is the final amount paid.
+- One entry per product line. Fold discount lines (הנחה / מבצע, negative amounts) into the product above them (lower its line_total). Skip deposit/bag/payment/VAT lines.
+- "qty" is the count, or the weight in kg for weighed products; "unit_price" is the price per unit or per kg.
+- "match": the name from the shopping list below that this product is (e.g. "חלב תנובה 3% 1 ל'" → "חלב", "לחם אחיד פרוס" → "לחם"), copied exactly, or null if none fits. Use each list name at most once.
+Shopping list: ${JSON.stringify(listNames)}`;
+  const body = { contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: inline.mime, data: inline.data } }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0 } };
+  const ctrl = new AbortController(); const t = setTimeout(()=>ctrl.abort(), 90000);
+  let r;
+  try{
+    r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(key)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctrl.signal });
+  }catch(e){ throw new Error(e.name === 'AbortError' ? 'הקריאה לקחה יותר מדי זמן. נסו שוב.' : 'אין חיבור לאינטרנט?'); }
+  finally{ clearTimeout(t); }
+  if(r.status === 400 || r.status === 401 || r.status === 403){ const j = await r.json().catch(()=>({})); const msg = (j.error && j.error.message) || ''; if(/key/i.test(msg)) { localStorage.removeItem('btw_gemini_key'); throw new Error('המפתח לא תקין. הזינו מפתח חדש.'); } throw new Error('Gemini לא קיבל את הבקשה: ' + msg.slice(0, 120)); }
+  if(r.status === 429) throw new Error('הגעתם למכסה החינמית של Gemini לעכשיו. נסו שוב בעוד דקה.');
+  if(!r.ok) throw new Error('Gemini לא זמין כרגע (' + r.status + ').');
+  const j = await r.json();
+  const text = ((((j.candidates || [])[0] || {}).content || {}).parts || []).map(p=>p.text || '').join('');
+  let out; try{ out = JSON.parse(text.replace(/^```(?:json)?|```$/g, '').trim()); }catch(e){ throw new Error('לא הצלחתי להבין את הקבלה. נסו תמונה חדה יותר.'); }
+  out.items = Array.isArray(out.items) ? out.items.filter(x=>x && x.name) : [];
+  return out;
+}
+
+// ---- the scan flow ----
+function openReceiptScan(){
+  syncLiveSetsIntoList();
+  if(!geminiKey()){ askGeminiKey(openReceiptScan); return; }
+  const ov = openSheet('rcSheet', `
+    <div class="sheet-head"><h3>🧾 צילום קבלה</h3><button type="button" class="sheet-x" id="rcClose" aria-label="סגירה">×</button></div>
+    <p class="rc-p">מצלמים את הקבלה (ישרה, מוארת, כולה בתמונה), או בוחרים תמונה / PDF. מה שמופיע ברשימה יסומן כנקנה, והמחירים יישמרו.</p>
+    <div class="rc-btns">
+      <label class="rc-btn rc-cam">📷 צילום<input type="file" accept="image/*" capture="environment" id="rcCam" hidden></label>
+      <label class="rc-btn">🖼️ תמונה או PDF<input type="file" accept="image/*,application/pdf" id="rcFile" hidden></label>
+    </div>
+    <div class="rc-status" id="rcStatus"></div>
+    <p class="rc-small">🛡️ הקבלה נשלחת לקריאה ב-Gemini ולא נשמרת. נשמרים רק שמות, מחירים וסכום.</p>`);
+  ov.querySelector('#rcClose').onclick = ()=> ov.remove();
+  const go = async (file)=>{
+    if(!file) return;
+    const st = ov.querySelector('#rcStatus');
+    st.className = 'rc-status busy'; st.textContent = 'קורא את הקבלה…';
+    ov.querySelectorAll('.rc-btn').forEach(b=>b.classList.add('off'));
+    try{
+      const inline = await fileToInline(file);
+      const res = await readReceiptWithGemini(inline, [...shoppingList]);
+      if(!res.items.length) throw new Error('לא מצאתי פריטים בקבלה. נסו תמונה חדה יותר.');
+      ov.remove();
+      openReceiptReview(res);
+    }catch(e){
+      st.className = 'rc-status err'; st.textContent = e.message || String(e);
+      ov.querySelectorAll('.rc-btn').forEach(b=>b.classList.remove('off'));
+      if(!geminiKey()) setTimeout(()=>{ ov.remove(); askGeminiKey(openReceiptScan); }, 1200);
+    }
+  };
+  ov.querySelector('#rcCam').onchange = (e)=> go(e.target.files[0]);
+  ov.querySelector('#rcFile').onchange = (e)=> go(e.target.files[0]);
+}
+function receiptUnitPrice(x){
+  const q = Number(x.qty) > 0 ? Number(x.qty) : 1;
+  if(x.unit_price != null && Number(x.unit_price) > 0) return Math.round(Number(x.unit_price) * 100) / 100;
+  if(Number(x.line_total) > 0) return Math.round(Number(x.line_total) / q * 100) / 100;
+  return null;
+}
+function openReceiptReview(res){
+  const names = new Set(shoppingList);
+  const used = new Set();
+  const matched = [], other = [];
+  res.items.forEach(x=>{
+    if(x.match && names.has(x.match) && !used.has(x.match)){ used.add(x.match); matched.push(x); } else other.push(x);
+  });
+  const total = Number(res.total) > 0 ? Number(res.total) : res.items.reduce((s,x)=>s + (Number(x.line_total) || 0), 0);
+  const dateTxt = res.date ? res.date.split('-').reverse().join('/') : '';
+  const canBudget = !!currentUser;
+  const ov = openSheet('rcReview', `
+    <div class="sheet-head"><h3>🧾 מה מצאתי בקבלה</h3><button type="button" class="sheet-x" id="rrClose" aria-label="סגירה">×</button></div>
+    <div class="rr-head"><b>${escHtml(res.store || 'קנייה')}</b>${dateTxt ? ` · ${dateTxt}` : ''}<span class="rr-total">${fmtPrice(total)}</span></div>
+    ${matched.length ? `<div class="is-label">מהרשימה — יסומנו כנקנו והמחיר יישמר</div>
+      <div class="rr-list">${matched.map((x,i)=>`<label class="rr-row"><input type="checkbox" data-m="${i}" checked>
+        <span class="rr-name">${iconHtml(x.match)} ${escHtml(x.match)}${boughtItems.has(x.match) ? ' <small>(כבר מסומן)</small>' : ''}<small class="rr-src">${escHtml(x.name)}</small></span>
+        <b>${receiptUnitPrice(x) != null ? fmtPrice(receiptUnitPrice(x)) : ''}</b></label>`).join('')}</div>`
+      : `<p class="rc-p">אף פריט מהקבלה לא נמצא ברשימה הזו.</p>`}
+    ${other.length ? `<details class="rr-other"><summary>${other.length === 1 ? 'עוד פריט אחד' : 'עוד ' + other.length + ' פריטים'} בקבלה שלא ברשימה</summary>
+      ${other.map(x=>`<div class="rr-orow"><span>${escHtml(x.name)}</span><span>${Number(x.line_total) ? fmtPrice(Number(x.line_total)) : ''}</span></div>`).join('')}</details>` : ''}
+    <label class="rr-budget${canBudget ? '' : ' off'}"><input type="checkbox" id="rrBudget" ${canBudget ? '' : 'disabled'}>
+      <span>📊 לשלוח את הקנייה (${fmtPrice(total)}) ל"מנהל התקציב שלי"<small>${canBudget ? 'תופיע שם לאישור, יחד עם עסקאות האשראי. אם שילמתם באשראי, ההודעה מהכרטיס תגיע ממילא, ולכן אחת מהן תסומן כנראית כפולה.' : 'צריך להיות מחוברים לחשבון.'}</small></span></label>
+    <div class="is-error" id="rrErr"></div>
+    <button type="button" class="is-done" id="rrApply">עדכון הרשימה</button>`);
+  ov.querySelector('#rrClose').onclick = ()=> ov.remove();
+  ov.querySelector('#rrApply').onclick = async ()=>{
+    const btn = ov.querySelector('#rrApply'); btn.disabled = true;
+    const list = getActiveList();
+    list.prices = list.prices || {};
+    let n = 0;
+    matched.forEach((x,i)=>{
+      if(!ov.querySelector(`[data-m="${i}"]`).checked) return;
+      const p = receiptUnitPrice(x);
+      if(p != null) list.prices[x.match] = p;
+      boughtItems.add(x.match); n++;
+    });
+    // keep a short record of the purchase for the monthly spending summary
+    list.purchases = Array.isArray(list.purchases) ? list.purchases : [];
+    list.purchases.push({ at: Date.now(), date: res.date || new Date().toISOString().slice(0,10), store: res.store || '', total: Math.round(total * 100) / 100, items: res.items.length, by: currentUser ? (currentUser.email || '') : '' });
+    if(list.purchases.length > 200) list.purchases = list.purchases.slice(-200);
+    saveShoppingList(); saveBought();
+    let budgetMsg = '';
+    if(canBudget && ov.querySelector('#rrBudget').checked){
+      try{
+        const { error } = await sbClient.from('card_inbox').insert({
+          user_id: currentUser.id, sms_key: 'btw-' + Date.now(), kind: 'purchase', issuer: 'buytheway',
+          tx_date: res.date || new Date().toISOString().slice(0,10), amount: Math.round(total * 100) / 100, currency: 'ILS',
+          merchant: res.store || 'קנייה בסופר', raw: `Buy the way · קבלה · ${res.items.length} פריטים`
+        });
+        budgetMsg = error ? ' · לא הצלחתי לשלוח למנהל התקציב' : ' · נשלח למנהל התקציב';
+      }catch(e){ budgetMsg = ' · לא הצלחתי לשלוח למנהל התקציב'; }
+    }
+    ov.remove();
+    renderShoppingPanel(); renderTabBadges();
+    showAddedToast(`✓ ${n === 1 ? 'פריט אחד סומן' : n + ' פריטים סומנו'} כנקנו${budgetMsg}`, 3500, true);
+  };
+}
+
+// ---- 📊 what was spent each month (from the receipts, in every list) ----
+function allPurchases(){
+  const out = [], seen = new Set();
+  Object.values(shoppingLists).forEach(l=>{ (l && Array.isArray(l.purchases) ? l.purchases : []).forEach(p=>{ const k = p.at + '|' + p.total; if(seen.has(k)) return; seen.add(k); out.push({ ...p, list: l.name || '' }); }); });
+  return out.sort((a,b)=> String(b.date).localeCompare(String(a.date)) || b.at - a.at);
+}
+function monthSpendHtml(){
+  const ym = new Date().toISOString().slice(0,7);
+  const ps = allPurchases().filter(p=> String(p.date).slice(0,7) === ym);
+  if(!allPurchases().length) return '';
+  const sum = ps.reduce((s,p)=>s + (Number(p.total) || 0), 0);
+  return `<button type="button" class="ov-spend" id="ovSpend">🧾 החודש: <b>${fmtPrice(sum)}</b> ${ps.length === 1 ? 'בקנייה אחת' : 'ב-' + ps.length + ' קניות'} <span>‹</span></button>`;
+}
+const HE_MONTHS_BTW = ['ינואר','פברואר','מרץ','אפריל','מאי','יוני','יולי','אוגוסט','ספטמבר','אוקטובר','נובמבר','דצמבר'];
+function openSpendSheet(){
+  const ps = allPurchases();
+  const byMonth = {};
+  ps.forEach(p=>{ const k = String(p.date).slice(0,7); (byMonth[k] = byMonth[k] || []).push(p); });
+  const months = Object.keys(byMonth).sort().reverse();
+  const ov = openSheet('spendSheet', `
+    <div class="sheet-head"><h3>🧾 כמה הוצאנו על קניות</h3><button type="button" class="sheet-x" id="spClose" aria-label="סגירה">×</button></div>
+    ${months.map(m=>{
+      const [y, mo] = m.split('-'); const list = byMonth[m];
+      const sum = list.reduce((s,p)=>s + (Number(p.total) || 0), 0);
+      return `<details class="sp-month"${m === months[0] ? ' open' : ''}><summary><span>${HE_MONTHS_BTW[+mo - 1]} ${y}</span><b>${fmtPrice(sum)}</b></summary>
+        ${list.map(p=>`<div class="sp-row"><span>${String(p.date).slice(8,10)}/${String(p.date).slice(5,7)} · ${escHtml(p.store || 'קנייה')}<small>${escHtml(p.list)} · ${p.items} פריטים</small></span><b>${fmtPrice(Number(p.total) || 0)}</b></div>`).join('')}</details>`;
+    }).join('') || '<p class="rc-p">עוד לא צולמו קבלות.</p>'}
+    <p class="rc-small">לפי הקבלות שצולמו באפליקציה.</p>`);
+  ov.querySelector('#spClose').onclick = ()=> ov.remove();
+}

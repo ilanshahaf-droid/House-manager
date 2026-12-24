@@ -2609,3 +2609,43 @@ body.dark .ar-cat-head{ background:#2E2B27; }
 .is-recur button.on{ background:#5B8DEF; border-color:#5B8DEF; color:#fff; font-weight:600; }
 .is-recur-hint{ font-size:13px; opacity:.7; margin-top:6px; min-height:1px; }
 .sl-recur{ font-size:13px; margin-inline-start:6px; opacity:.75; }
+
+/* 🛒 cost estimate · 🧾 receipt · 📊 spending */
+.sl-estimate{ display:flex; flex-direction:column; gap:2px; width:calc(100% - 32px); margin:12px 16px 4px; padding:12px 16px; border:0; border-radius:16px; background:#EAF4E2; color:#2F5A1E; text-align:right; font:inherit; cursor:pointer; }
+.sl-est-main{ font-size:16px; } .sl-est-main b{ font-size:19px; }
+.sl-est-miss{ font-size:13px; opacity:.75; }
+.sl-receipt{ display:block; width:calc(100% - 32px); margin:18px 16px 6px; padding:14px; border:2px dashed rgba(127,127,127,.35); border-radius:16px; background:transparent; color:inherit; font:inherit; font-size:15px; font-weight:600; cursor:pointer; }
+.est-total{ font-size:18px; margin:4px 0 12px; } .est-total b{ font-size:22px; }
+.est-row{ display:flex; justify-content:space-between; gap:12px; padding:8px 0; border-bottom:1px solid rgba(127,127,127,.15); }
+.est-row small{ opacity:.65; } .est-none{ font-weight:400; opacity:.55; font-size:13px; }
+.est-hint, .rc-small{ font-size:12.5px; opacity:.65; margin-top:10px; }
+.rc-p{ margin:4px 0 12px; line-height:1.5; }
+.rc-steps{ margin:0 0 12px; padding-inline-start:20px; line-height:1.7; }
+.rc-input{ width:100%; padding:12px; border-radius:12px; border:1.5px solid rgba(127,127,127,.3); font:inherit; margin-bottom:8px; background:transparent; color:inherit; }
+.rc-btns{ display:flex; gap:10px; }
+.rc-btn{ flex:1; display:flex; align-items:center; justify-content:center; padding:18px 10px; border-radius:16px; background:rgba(127,127,127,.1); font-weight:600; cursor:pointer; text-align:center; }
+.rc-btn.rc-cam{ background:#5B8DEF; color:#fff; }
+.rc-btn.off{ opacity:.4; pointer-events:none; }
+.rc-status{ margin-top:12px; min-height:1px; font-size:14px; }
+.rc-status.busy::before{ content:''; display:inline-block; width:14px; height:14px; margin-inline-end:8px; vertical-align:-2px; border:2px solid currentColor; border-top-color:transparent; border-radius:50%; animation:rcspin .8s linear infinite; }
+.rc-status.err{ color:#C0392B; }
+@keyframes rcspin{ to{ transform:rotate(360deg); } }
+.rr-head{ display:flex; align-items:baseline; gap:6px; margin-bottom:10px; }
+.rr-total{ margin-inline-start:auto; font-size:20px; font-weight:700; }
+.rr-list{ max-height:42vh; overflow:auto; }
+.rr-row{ display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid rgba(127,127,127,.15); }
+.rr-row input{ width:20px; height:20px; flex-shrink:0; }
+.rr-name{ flex:1; display:flex; flex-direction:column; } .rr-name small{ opacity:.6; font-size:12px; }
+.rr-src{ direction:rtl; }
+.rr-other{ margin:10px 0; font-size:14px; } .rr-other summary{ cursor:pointer; opacity:.75; }
+.rr-orow{ display:flex; justify-content:space-between; padding:4px 0; opacity:.8; }
+.rr-budget{ display:flex; gap:10px; align-items:flex-start; margin:14px 0 6px; padding:12px; border-radius:14px; background:rgba(91,141,239,.1); }
+.rr-budget input{ width:20px; height:20px; flex-shrink:0; margin-top:2px; }
+.rr-budget span{ display:flex; flex-direction:column; gap:3px; } .rr-budget small{ font-size:12px; opacity:.7; line-height:1.4; }
+.rr-budget.off{ opacity:.5; }
+.ov-spend{ display:flex; align-items:center; gap:6px; width:100%; margin:4px 0 12px; padding:12px 16px; border:0; border-radius:14px; background:rgba(127,127,127,.08); color:inherit; font:inherit; font-size:15px; text-align:right; cursor:pointer; }
+.ov-spend span{ margin-inline-start:auto; opacity:.5; }
+.sp-month{ border-bottom:1px solid rgba(127,127,127,.15); padding:6px 0; }
+.sp-month summary{ display:flex; justify-content:space-between; cursor:pointer; padding:6px 0; font-size:16px; }
+.sp-row{ display:flex; justify-content:space-between; gap:10px; padding:6px 0 6px 0; font-size:14px; }
+.sp-row span{ display:flex; flex-direction:column; } .sp-row small{ opacity:.6; font-size:12px; }
