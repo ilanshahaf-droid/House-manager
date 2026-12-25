@@ -33,7 +33,7 @@
           </svg>
         </div>
         <div>
-          <p id="headerSub">רשימת קניות ומתכונים לפי מה שיש בבית</p>
+          <p id="headerSub">רשימות קניות ומתכונים</p>
           <h1 dir="ltr">Buy the way</h1>
         </div>
       </div>
@@ -44,7 +44,7 @@
     </div>
   </header>
 
-  <div class="tab-content" id="tab-fridge">
+  <div class="tab-content" id="tab-fridge" hidden>
     <section style="margin-top:16px;">
       <div id="fridgeSummaryWrap"></div>
     </section>
@@ -71,7 +71,7 @@
   <div class="tab-content" id="tab-recipes">
     <section style="margin-top:16px;">
       <div class="recipe-view-toggle" id="recipeViewToggle" role="tablist">
-        <button type="button" data-view="fridge">🧊 לפי המקרר</button>
+        <button type="button" data-view="fridge">✨ הצעות</button>
         <button type="button" data-view="course">🗂️ קטגוריות</button>
         <button type="button" data-view="all">📖 כל המתכונים</button>
       </div>
@@ -106,7 +106,7 @@
     <section id="recipesListSection">
       <h2>מתכונים</h2>
       <div id="recipeResults">
-        <p class="empty-state">כאן יופיעו מתכונים — חפשו למעלה או סמנו מצרכים במקרר.</p>
+        <p class="empty-state">כאן יופיעו מתכונים — חפשו למעלה לפי שם.</p>
       </div>
     </section>
   </div>
@@ -140,7 +140,6 @@
         <div class="disp-opts" id="tabVisOpts">
           <label class="disp-opt"><input type="checkbox" data-tab="shopping"> <span>🛒 קניות</span></label>
           <label class="disp-opt"><input type="checkbox" data-tab="recipes"> <span>🍽️ מתכונים</span></label>
-          <label class="disp-opt"><input type="checkbox" data-tab="fridge"> <span>🧊 המקרר</span></label>
         </div>
         <div class="cam-status" id="tabVisStatus"></div>
         <div class="settings-subtitle" style="margin-top:14px;">איפה יופיעו ההגדרות</div>
@@ -161,7 +160,7 @@
         <h2>חשבון ושיתוף</h2><span class="topic-arrow">▾</span>
       </button>
       <div class="topic-body">
-        <p class="settings-hint">התחברו עם חשבון Google או עם אימייל וסיסמה כדי שהמקרר, רשימות הקניות והמתכונים שלכם יסתנכרנו אוטומטית לכל מכשיר שתתחברו בו — ואפשר לשתף אותם עם מישהו אחר שיש לו חשבון משלו.</p>
+        <p class="settings-hint">התחברו עם חשבון Google או עם אימייל וסיסמה כדי שרשימות הקניות והמתכונים שלכם יסתנכרנו אוטומטית לכל מכשיר שתתחברו בו — ואפשר לשתף אותם עם מישהו אחר שיש לו חשבון משלו.</p>
         <div id="accountBox"></div>
       </div>
     </div>
@@ -232,7 +231,7 @@
       </div>
     </div>
 
-    <div class="settings-topic">
+    <div class="settings-topic" hidden>
       <button type="button" class="topic-head" aria-expanded="false">
         <h2>ניהול מלאי</h2><span class="topic-arrow">▾</span>
       </button>
@@ -289,7 +288,7 @@
     <span class="tab-icon">🍽️</span>
     <span>מתכונים</span>
   </button>
-  <button class="tab-btn" id="tabBtnFridge" data-tab="fridge">
+  <button class="tab-btn" id="tabBtnFridge" data-tab="fridge" hidden>
     <span class="tab-icon">🧊</span>
     <span>המקרר</span>
   </button>

@@ -1,7 +1,7 @@
 {
   "name": "Buy the way",
   "short_name": "Buy the way",
-  "description": "רשימות קניות, מתכונים לפי מה שיש בבית, ומלאי מקרר — לניהול משק הבית יחד עם המשפחה",
+  "description": "רשימות קניות ומתכונים — לניהול הקניות של הבית יחד",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

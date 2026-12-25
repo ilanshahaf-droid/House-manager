@@ -37,7 +37,11 @@ const MEAT_INGREDIENTS = ["עוף","בשר טחון","טונה","סלמון","נ
 function isVegetarian(r){ return !recipeIngNames(r).some(i=>MEAT_INGREDIENTS.includes(i)); }
 function minutesOf(r){ const m = r.time.match(/\d+/); return m? parseInt(m[0]) : 999; }
 
-let fridge = new Set(JSON.parse(localStorage.getItem('fridge_items')||'[]'));
+// "מה במקרר" was removed (Dec 2026): the app is shopping lists + recipes. The saved fridge contents are kept as they were
+// (fridgeStored) but the app works as if the fridge were empty, so nothing fridge-related shows anywhere.
+const FRIDGE_ENABLED = false;
+let fridgeStored = JSON.parse(localStorage.getItem('fridge_items')||'[]');
+let fridge = new Set(FRIDGE_ENABLED ? fridgeStored : []);
 let fridgeExpiry = JSON.parse(localStorage.getItem('fridge_expiry')||'{}'); // {itemName: 'YYYY-MM-DD'}
 function setExpiry(item, dateStr){
   if(dateStr) fridgeExpiry[item] = dateStr; else delete fridgeExpiry[item];
@@ -186,7 +190,7 @@ let showCheckedShop = false;
 let smHideChecked = localStorage.getItem('sm_hide_checked') !== '0'; // default: hide checked in supermarket mode
 // ---- Display layout: which tabs show, where Settings lives, which recipe sections show ----
 // (replaces the old on/off "simple mode"; someone who had simple mode on keeps the same layout)
-const CONTENT_TABS = ['shopping', 'recipes', 'fridge'];
+const CONTENT_TABS = FRIDGE_ENABLED ? ['shopping', 'recipes', 'fridge'] : ['shopping', 'recipes'];
 function defaultTabPrefs(){ return { shopping:true, recipes:true, fridge:true, settingsAs:'tab', weekPlan:true, daily:true }; }
 function normalizeTabPrefs(p){
   const d = defaultTabPrefs();
@@ -237,7 +241,7 @@ let categorySettingsPushTimer = null;
 
 function collectAppState(){
   return {
-    fridge: [...fridge],
+    fridge: FRIDGE_ENABLED ? [...fridge] : fridgeStored,
     fridgeExpiry,
     cookedSet: [...cookedSet],
     cookHistory,
@@ -258,7 +262,8 @@ function applyAppStateRow(row){
   activeStateRowId = row.id;
   localStorage.setItem('active_state_row', row.id);
   const p = row.payload || {};
-  fridge = new Set(p.fridge || []);
+  fridgeStored = p.fridge || [];
+  fridge = new Set(FRIDGE_ENABLED ? fridgeStored : []);
   fridgeExpiry = p.fridgeExpiry || {};
   cookedSet = new Set(p.cookedSet || []);
   cookHistory = p.cookHistory || {};
@@ -279,7 +284,7 @@ function applyAppStateRow(row){
   localStorage.setItem('custom_courses', JSON.stringify(customCourses));
   localStorage.setItem('recipe_course_choice', JSON.stringify(recipeCourseChoice));
   Object.keys(weeklyPlan).forEach(day=>{ if(typeof weeklyPlan[day] === 'string') weeklyPlan[day] = weeklyPlan[day] ? [weeklyPlan[day]] : []; });
-  localStorage.setItem('fridge_items', JSON.stringify([...fridge]));
+  localStorage.setItem('fridge_items', JSON.stringify(FRIDGE_ENABLED ? [...fridge] : fridgeStored));
   localStorage.setItem('fridge_expiry', JSON.stringify(fridgeExpiry));
   localStorage.setItem('cooked_recipes', JSON.stringify([...cookedSet]));
   localStorage.setItem('cook_history', JSON.stringify(cookHistory));
@@ -895,7 +900,7 @@ function renderHouseholdBox(){
     el.innerHTML = `
       <div class="household-card">
         <div class="household-title">משק בית</div>
-        <p class="settings-hint" style="margin:6px 0 10px;">שיתוף אחד לכל המידע — רשימות קניות, מתכונים, מקרר וסיווגים — עם בני המשפחה, בלי לשתף ארבע פעמים בנפרד. המידע שלכם עובר למשק הבית ולא נמחק.</p>
+        <p class="settings-hint" style="margin:6px 0 10px;">שיתוף אחד לכל המידע — רשימות קניות, מתכונים וסיווגים — עם בני המשפחה, בלי לשתף כל אחד בנפרד. המידע שלכם עובר למשק הבית ולא נמחק.</p>
         <div class="add-row">
           <input type="text" id="householdNameInput" placeholder="שם משק הבית (למשל: משפחת שחף)">
           <button id="householdCreateBtn">צרו</button>
@@ -1419,7 +1424,7 @@ function renderAutocomplete(containerId, query, onPick, listItems){
   });
 }
 
-function saveFridge(){ localStorage.setItem('fridge_items', JSON.stringify([...fridge])); scheduleAppStatePush(); }
+function saveFridge(){ if(!FRIDGE_ENABLED) return; localStorage.setItem('fridge_items', JSON.stringify([...fridge])); scheduleAppStatePush(); }
 function saveCooked(){ localStorage.setItem('cooked_recipes', JSON.stringify([...cookedSet])); scheduleAppStatePush(); }
 function saveCookHistory(){ localStorage.setItem('cook_history', JSON.stringify(cookHistory)); scheduleAppStatePush(); }
 function myDisplayName(){
@@ -3247,8 +3252,8 @@ function renderFilterRow(){
       <option value="קל">קל</option>
       <option value="בינוני">בינוני</option>
     </select>
-    <button class="filter-chip ${filters.readyNow?'active':''}" id="readyNowChip">✓ מוכן עכשיו</button>
-    <button class="filter-chip ${filters.almostReady?'active':''}" id="almostChip">כמעט מוכן</button>
+    <button class="filter-chip ${filters.readyNow?'active':''}" id="readyNowChip"${FRIDGE_ENABLED ? '' : ' hidden'}>✓ מוכן עכשיו</button>
+    <button class="filter-chip ${filters.almostReady?'active':''}" id="almostChip"${FRIDGE_ENABLED ? '' : ' hidden'}>כמעט מוכן</button>
     <button class="filter-chip ${filters.hideCooked?'active':''}" id="hideCookedChip">הסתירו מבושלים</button>
     <button class="filter-chip ${filters.favoritesOnly?'active':''}" id="favChip">★ מועדפים בלבד</button>
   `;
@@ -3331,8 +3336,10 @@ function renderRecipes(){
   const el = document.getElementById('recipeResults');
   const searching = filters.search.trim().length>0;
   const byCourse = recipesView === 'course';
-  const showAll = recipesView === 'all' || byCourse;
+  const showAll = recipesView === 'all' || byCourse || !FRIDGE_ENABLED;
   paintRecipeViewToggle();
+  // "✨ הצעות" view: suggestions only — the full list appears there once you search or filter
+  document.body.classList.toggle('recipes-home', !FRIDGE_ENABLED && recipesView === 'fridge' && !searching && !recipeFiltersActive());
 
   // Default: when fridge has items, prefer recipes you can make right now
   if(!showAll && fridge.size > 0 && !readyNowAutoApplied && !searching && !filters.favoritesOnly){
@@ -3773,7 +3780,7 @@ function renderHeaderSub(){
   const unbought = typeof shoppingList !== 'undefined' ? [...shoppingList].filter(i=>!boughtItems.has(i)).length : 0;
   if(unbought > 0) el.textContent = `רשימת קניות · ${unbought} פריטים פתוחים`;
   else if(fridge.size > 0) el.textContent = `${fridge.size} מצרכים במקרר · מחפשים מה לבשל`;
-  else el.textContent = 'רשימת קניות ומתכונים לפי מה שיש בבית';
+  else el.textContent = 'רשימות קניות ומתכונים';
 }
 function renderTopSuggestion(){
   const section = document.getElementById('topSuggestionSection');
@@ -3846,7 +3853,7 @@ function renderDailyRecipe(){
         ${r.ingredients.map(i=>{
           const name = ingName(i);
           const qty = ingQty(i);
-          return `<span class="ing-pill ${fridge.has(name)?'have':'miss'}">${escHtml(name)}${qty?` <span class="ing-qty">(${escHtml(qty)})</span>`:''}</span>`;
+          return `<span class="ing-pill ${FRIDGE_ENABLED ? (fridge.has(name)?'have':'miss') : ''}">${escHtml(name)}${qty?` <span class="ing-qty">(${escHtml(qty)})</span>`:''}</span>`;
         }).join('')}
       </div>
       <h4>הוראות הכנה</h4>
@@ -4789,7 +4796,7 @@ document.addEventListener('pointerdown', (e)=>{
   document.body.dataset.recentTap = '1';
   setTimeout(()=>{ delete document.body.dataset.recentTap; }, 400);
 }, true);
-const APP_VERSION = 'v77';
+const APP_VERSION = 'v78';
 function closeShopAddBar(){
   const bar = document.getElementById('slAddBar');
   if(bar) bar.remove();
@@ -5372,7 +5379,7 @@ function cookIngredientsHTML(r){
       return `
         <div class="cook-ing-row${used?' used':''}" data-ing="${escAttr(name)}">
           <span class="cook-ing-check">${used?'✓':''}</span>
-          <span class="cook-ing-dot ${have?'have':'miss'}"></span>
+          <span class="cook-ing-dot ${FRIDGE_ENABLED ? (have?'have':'miss') : ''}"></span>
           <span class="cook-ing-text">${qty ? escHtml(qty)+' ' : ''}${escHtml(name)}</span>
         </div>`;
     }).join('')
@@ -5563,6 +5570,7 @@ let activeTab = 'shopping'; // always open on the shopping list (or the first vi
 
 let lastContentTab = 'shopping';
 function switchTab(name){
+  if(name === 'fridge' && !FRIDGE_ENABLED) name = 'shopping';
   if(CONTENT_TABS.includes(name) && !tabPrefs[name]) name = visibleContentTabs()[0] || 'shopping';
   if(CONTENT_TABS.includes(name)) lastContentTab = name;
   activeTab = name;

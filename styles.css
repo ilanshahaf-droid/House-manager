@@ -2652,3 +2652,7 @@ body.dark .ar-cat-head{ background:#2E2B27; }
 
 .est-how{ display:block; font-size:12px; opacity:.6; }
 .est-row > span{ display:flex; flex-direction:column; }
+
+/* "מה במקרר" removed */
+#tabBtnFridge[hidden], #tab-fridge[hidden], .settings-topic[hidden], .filter-chip[hidden]{ display:none !important; }
+body.recipes-home #recipesListSection{ display:none !important; }
