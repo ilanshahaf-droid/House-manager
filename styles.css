@@ -2649,3 +2649,6 @@ body.dark .ar-cat-head{ background:#2E2B27; }
 .sp-month summary{ display:flex; justify-content:space-between; cursor:pointer; padding:6px 0; font-size:16px; }
 .sp-row{ display:flex; justify-content:space-between; gap:10px; padding:6px 0 6px 0; font-size:14px; }
 .sp-row span{ display:flex; flex-direction:column; } .sp-row small{ opacity:.6; font-size:12px; }
+
+.est-how{ display:block; font-size:12px; opacity:.6; }
+.est-row > span{ display:flex; flex-direction:column; }

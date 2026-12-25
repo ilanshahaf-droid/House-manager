@@ -114,7 +114,61 @@ function parsePrice(v){
   const n = parseFloat(String(v == null ? '' : v).replace(/[^\d.,]/g, '').replace(',', '.'));
   return isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null;
 }
-function priceOfShopItem(item){ const v = (getActiveList().prices || {})[item]; return v == null ? null : parsePrice(v); }
+function manualPriceOf(item){ const v = (getActiveList().prices || {})[item]; return v == null ? null : parsePrice(v); }
+function priceOfShopItem(item){ const e = priceEntry(item); return e ? e.p : null; }
+// ---- Learned prices: one price book for all lists (synced with the account), filled from receipts, prices typed in, and the web ----
+// entry: { p: price, per: 'unit' (a package / piece) | 'kg' | 'l', size: package size (kg / l) or, for per-kg items, the usual weight bought,
+//          sizeDim: 'kg' | 'l', src: 'receipt' | 'manual' | 'web', at: when learned }
+let priceBook = (()=>{ try{ return JSON.parse(localStorage.getItem('price_book') || '{}') || {}; }catch(e){ return {}; } })();
+function savePriceBook(){ localStorage.setItem('price_book', JSON.stringify(priceBook)); try{ scheduleAppStatePush(); }catch(e){} }
+function learnPrice(name, e){
+  if(!name || !(Number(e.p) > 0)) return;
+  const old = priceBook[name];
+  // a web guess never replaces a real price (receipt / typed in) from the last 60 days
+  if(e.src === 'web' && old && old.src !== 'web' && Date.now() - (old.at || 0) < 60 * DAY_MS_P) return;
+  priceBook[name] = { p: Math.round(Number(e.p) * 100) / 100, per: ['kg','l'].includes(e.per) ? e.per : 'unit',
+    size: Number(e.size) > 0 ? Number(e.size) : (old && old.per === e.per ? old.size || null : null),
+    sizeDim: ['kg','l'].includes(e.sizeDim) ? e.sizeDim : (old && old.per === e.per ? old.sizeDim || null : null),
+    src: e.src || 'manual', at: Date.now() };
+}
+const DAY_MS_P = 24 * 60 * 60 * 1000;
+// the price used for an item: a price typed into this list wins, then the learned one
+function priceEntry(item){
+  const m = manualPriceOf(item);
+  const b = priceBook[item];
+  if(m != null){
+    const e = { p: m, per: 'unit', src: 'manual' };
+    if(b && b.per === 'unit' && b.size){ e.size = b.size; e.sizeDim = b.sizeDim; }   // keep the known package size
+    return e;
+  }
+  return b || null;
+}
+// "2", "3 חבילות" → 2/3 pieces · "1.5 ק״ג", "500 גרם" → kg · "2 ליטר", "750 מ״ל" → litres
+function parseAmount(text){
+  const m = String(text || '').replace(',', '.').match(/(\d+(?:\.\d+)?)\s*([^\d]*)/);
+  if(!m) return { n: 1, dim: 'count' };
+  const n = parseFloat(m[1]), u = (m[2] || '').trim().toLowerCase();
+  if(!(n > 0)) return { n: 1, dim: 'count' };
+  if(/^(ק["״']?ג|קילו|kg)/.test(u)) return { n, dim: 'kg' };
+  if(/^(גר|גרם|ג['׳]|g\b|gr)/.test(u)) return { n: n / 1000, dim: 'kg' };
+  if(/^(מ["״']?ל|ml)/.test(u)) return { n: n / 1000, dim: 'l' };
+  if(/^(ליטר|ל['׳]|l\b|ltr)/.test(u)) return { n, dim: 'l' };
+  return { n, dim: 'count' };
+}
+// what an item will cost at the quantity / package size wanted. approx = a guess was needed (size unknown)
+function itemCost(item){
+  const e = priceEntry(item);
+  if(!e) return null;
+  const q = parseAmount(qtyOfShopItem(item));
+  if(e.per === 'unit'){
+    if(q.dim === 'count') return { cost: q.n * e.p, e };
+    if(e.size && e.sizeDim === q.dim) return { cost: Math.max(1, Math.ceil(q.n / e.size - 0.001)) * e.p, e, packs: Math.max(1, Math.ceil(q.n / e.size - 0.001)) };
+    return { cost: e.p, e, approx: true };
+  }
+  if(q.dim === e.per) return { cost: q.n * e.p, e };
+  if(q.dim === 'count') return { cost: q.n * (e.size || 1) * e.p, e, approx: !e.size };
+  return { cost: e.p, e, approx: true };
+}
 function fmtPrice(n){ return '₪' + (Math.round(n * 100) / 100).toLocaleString('he-IL', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 }); }
 let listSearchOpen = false, listSearchQ = '';
 let shoppingList = new Set(getActiveList().items||[]);
@@ -196,7 +250,8 @@ function collectAppState(){
     protectedCategories,
     recipeOverrides,
     customCourses,
-    recipeCourseChoice
+    recipeCourseChoice,
+    priceBook
   };
 }
 function applyAppStateRow(row){
@@ -217,6 +272,10 @@ function applyAppStateRow(row){
   recipeOverrides = p.recipeOverrides || {};
   if(Array.isArray(p.customCourses)) customCourses = p.customCourses;
   if(p.recipeCourseChoice && typeof p.recipeCourseChoice === 'object') recipeCourseChoice = p.recipeCourseChoice;
+  if(p.priceBook && typeof p.priceBook === 'object'){        // learned prices: keep the newer of each item
+    Object.entries(p.priceBook).forEach(([k,v])=>{ if(v && (!priceBook[k] || (v.at || 0) >= (priceBook[k].at || 0))) priceBook[k] = v; });
+    localStorage.setItem('price_book', JSON.stringify(priceBook));
+  }
   localStorage.setItem('custom_courses', JSON.stringify(customCourses));
   localStorage.setItem('recipe_course_choice', JSON.stringify(recipeCourseChoice));
   Object.keys(weeklyPlan).forEach(day=>{ if(typeof weeklyPlan[day] === 'string') weeklyPlan[day] = weeklyPlan[day] ? [weeklyPlan[day]] : []; });
@@ -1876,7 +1935,8 @@ function applyItemEdits(item, e){
   if('price' in e){
     list.prices = list.prices || {};
     const p = parsePrice(e.price);
-    if(p != null && String(e.price).trim() !== '') list.prices[name] = p; else delete list.prices[name];
+    if(p != null && String(e.price).trim() !== ''){ list.prices[name] = p; learnPrice(name, { p, per: 'unit', src: 'manual' }); savePriceBook(); }
+    else delete list.prices[name];
   }
   if(e.icon) setIconOverride(name, e.icon); else if(iconOverrides[name]) setIconOverride(name, null);
   saveShoppingList();
@@ -1928,8 +1988,8 @@ function openItemSheet(item){
     </div>
     <div class="is-label">הערה</div>
     <textarea id="isNote" rows="2" placeholder="למשל: בלי סוכר, או מה שבמבצע" aria-label="הערה">${escHtml(note0)}</textarea>
-    <div class="is-label">מחיר (₪, לא חובה)</div>
-    <input id="isPrice" type="text" inputmode="decimal" value="${escAttr(priceOfShopItem(item) != null ? String(priceOfShopItem(item)) : '')}" placeholder="למשל: 12.90" aria-label="מחיר" class="is-price">
+    <div class="is-label">מחיר לאריזה / ליחידה (₪, לא חובה)</div>
+    <input id="isPrice" type="text" inputmode="decimal" value="${escAttr(manualPriceOf(item) != null ? String(manualPriceOf(item)) : '')}" placeholder="${escAttr(priceBook[item] ? 'נלמד: ' + priceBookLabel(priceBook[item]) : 'למשל: 12.90')}" aria-label="מחיר" class="is-price">
     <div class="is-label">🔁 פריט חוזר</div>
     <div class="is-recur" id="isRecur">${RECUR_CHOICES.map(([d,l])=>`<button type="button" data-d="${d}" class="${((list.recurring||{})[item]||0)===d?'on':''}">${l}</button>`).join('')}</div>
     <div class="is-recur-hint" id="isRecurHint"></div>
@@ -4503,7 +4563,7 @@ function renderShoppingPanel(){
   html += cartEstimateHtml();
   if(prefs.prices && totalN){
     let all = 0, left = 0, missing = 0;
-    [...shoppingList].forEach(i=>{ const p = priceOfShopItem(i); if(p == null){ missing++; return; } all += p; if(!boughtItems.has(i)) left += p; });
+    [...shoppingList].forEach(i=>{ const c = itemCost(i); if(!c){ missing++; return; } all += c.cost; if(!boughtItems.has(i)) left += c.cost; });
     html += `<div class="sl-total"><span>סה״כ <b>${fmtPrice(all)}</b></span><span>נשאר לקנות <b>${fmtPrice(left)}</b></span>${missing ? `<span class="sl-total-miss">${missing} בלי מחיר</span>` : ''}</div>`;
   }
 
@@ -4608,6 +4668,7 @@ function renderShoppingPanel(){
   el.innerHTML = html;
   wireListPageChrome();
   wireCartEstimate(el);
+  if(!webPriceBusy && geminiKey()) setTimeout(()=>{ if(!showingShopOverview()) lookupWebPrices(false); }, 1500);
   const rcb = el.querySelector('#slReceipt'); if(rcb) rcb.onclick = openReceiptScan;
   renderShopManageBox();
   el.querySelectorAll('.sl-cat[data-cat]').forEach(b=>{ b.onclick = ()=> openCategoryEditor(b.dataset.cat, ()=> renderShoppingPanel()); });
@@ -4728,7 +4789,7 @@ document.addEventListener('pointerdown', (e)=>{
   document.body.dataset.recentTap = '1';
   setTimeout(()=>{ delete document.body.dataset.recentTap; }, 400);
 }, true);
-const APP_VERSION = 'v76';
+const APP_VERSION = 'v77';
 function closeShopAddBar(){
   const bar = document.getElementById('slAddBar');
   if(bar) bar.remove();
@@ -7221,49 +7282,97 @@ if('serviceWorker' in navigator){
 // =====================================================================
 //  🛒 How much the shopping will cost · 🧾 receipt scan · 📊 monthly spending + "מנהל התקציב שלי"
 // =====================================================================
-// quantity text → how many times the price counts ("2" → 2, "500 גרם" → 0.5 when the price is per kg, "1.5 ק״ג" → 1.5)
-function qtyFactor(q){
-  const m = String(q || '').replace(',', '.').match(/(\d+(?:\.\d+)?)\s*(.*)/);
-  if(!m) return 1;
-  const n = parseFloat(m[1]); const unit = m[2] || '';
-  if(!(n > 0)) return 1;
-  if(/גר|גרם|ג'|ג׳|^g/i.test(unit) && !/ק/.test(unit)) return n / 1000;
-  return n;
+const SRC_ICON = { receipt: '🧾', manual: '✍️', web: '🔎' };
+function priceBookLabel(e){
+  const per = e.per === 'kg' ? ' לק״ג' : e.per === 'l' ? ' לליטר' : '';
+  const size = e.per === 'unit' && e.size ? ` (${e.sizeDim === 'l' ? (e.size < 1 ? Math.round(e.size*1000) + ' מ״ל' : e.size + ' ל׳') : (e.size < 1 ? Math.round(e.size*1000) + ' גר׳' : e.size + ' ק״ג')})` : '';
+  return fmtPrice(e.p) + per + size + ' ' + (SRC_ICON[e.src] || '');
 }
 // the expected cost of what is still open in the active list
 function cartEstimate(){
-  let sum = 0, priced = 0, missing = 0;
+  let sum = 0, priced = 0, missing = 0, approx = 0;
   [...shoppingList].forEach(i=>{
     if(boughtItems.has(i)) return;
-    const p = priceOfShopItem(i);
-    if(p == null){ missing++; return; }
-    sum += p * qtyFactor(qtyOfShopItem(i)); priced++;
+    const c = itemCost(i);
+    if(!c){ missing++; return; }
+    sum += c.cost; priced++; if(c.approx || c.e.src === 'web') approx++;
   });
-  return { sum, priced, missing };
+  return { sum, priced, missing, approx };
 }
+let webPriceBusy = false;
 function cartEstimateHtml(){
   const e = cartEstimate();
-  if(!e.priced) return '';
+  if(!e.priced && !(webPriceBusy && e.missing)) return '';
+  const miss = webPriceBusy && e.missing ? '🔎 מחפש מחירים באינטרנט…'
+    : e.missing ? `${e.missing === 1 ? 'פריט אחד' : e.missing + ' פריטים'} בלי מחיר` : '';
   return `<button type="button" class="sl-estimate" id="slEstimate">
       <span class="sl-est-main">🛒 הקנייה תעלה בערך <b>${fmtPrice(e.sum)}</b></span>
-      ${e.missing ? `<span class="sl-est-miss">${e.missing === 1 ? 'פריט אחד' : e.missing + ' פריטים'} בלי מחיר · צלמו קבלה כדי להשלים</span>` : ''}
+      ${miss ? `<span class="sl-est-miss">${miss}</span>` : ''}
     </button>`;
 }
 function wireCartEstimate(root){
   const b = root.querySelector('#slEstimate');
-  if(b) b.onclick = ()=>{
-    const e = cartEstimate();
-    const rows = [...shoppingList].filter(i=>!boughtItems.has(i)).map(i=>{
-      const p = priceOfShopItem(i), f = qtyFactor(qtyOfShopItem(i));
-      return `<div class="est-row"><span>${escHtml(i)}${qtyOfShopItem(i) ? ` <small>× ${escHtml(qtyOfShopItem(i))}</small>` : ''}</span><b>${p == null ? '<span class="est-none">אין מחיר</span>' : fmtPrice(p * f)}</b></div>`;
-    }).join('');
-    const ov = openSheet('estSheet', `
-      <div class="sheet-head"><h3>🛒 כמה זה יעלה</h3><button type="button" class="sheet-x" id="esClose" aria-label="סגירה">×</button></div>
-      <div class="est-total">בערך <b>${fmtPrice(e.sum)}</b>${e.missing ? ` · ועוד ${e.missing} בלי מחיר` : ''}</div>
-      <div class="est-list">${rows}</div>
-      <p class="est-hint">לפי המחירים ששמורים לפריטים (מעריכת פריט או מקבלות שצילמתם), כפול הכמות.</p>`);
-    ov.querySelector('#esClose').onclick = ()=> ov.remove();
+  if(b) b.onclick = openEstimateSheet;
+}
+function openEstimateSheet(){
+  const e = cartEstimate();
+  const rows = [...shoppingList].filter(i=>!boughtItems.has(i)).map(i=>{
+    const c = itemCost(i), q = qtyOfShopItem(i);
+    const how = c ? `${priceBookLabel(c.e)}${c.packs > 1 ? ` · ${c.packs} אריזות` : ''}${c.approx ? ' · גודל לא ידוע' : ''}` : '';
+    return `<div class="est-row"><span>${escHtml(i)}${q ? ` <small>× ${escHtml(q)}</small>` : ''}${how ? `<small class="est-how">${how}</small>` : ''}</span><b>${c ? (c.approx || c.e.src === 'web' ? '~' : '') + fmtPrice(c.cost) : '<span class="est-none">אין מחיר</span>'}</b></div>`;
+  }).join('');
+  const ov = openSheet('estSheet', `
+    <div class="sheet-head"><h3>🛒 כמה זה יעלה</h3><button type="button" class="sheet-x" id="esClose" aria-label="סגירה">×</button></div>
+    <div class="est-total">בערך <b>${fmtPrice(e.sum)}</b>${e.missing ? ` · ועוד ${e.missing} בלי מחיר` : ''}</div>
+    <div class="est-list">${rows}</div>
+    ${e.missing ? `<button type="button" class="is-done" id="esWeb">🔎 לחפש באינטרנט מחירים חסרים</button><div class="is-error" id="esErr"></div>` : ''}
+    <p class="est-hint">המחיר נלמד מקבלות שצילמתם 🧾, ממחירים שהקלדתם ✍️, ומהערכה לפי האינטרנט 🔎 (משותף לכל הרשימות), כפול הכמות שביקשתם וגודל האריזה. ~ = הערכה גסה.</p>`);
+  ov.querySelector('#esClose').onclick = ()=> ov.remove();
+  const wb = ov.querySelector('#esWeb');
+  if(wb) wb.onclick = async ()=>{
+    if(!geminiKey()){ ov.remove(); askGeminiKey(openEstimateSheet); return; }
+    wb.disabled = true; wb.textContent = '🔎 מחפש…';
+    const r = await lookupWebPrices(true);
+    if(r.error){ ov.querySelector('#esErr').textContent = r.error; wb.disabled = false; wb.textContent = '🔎 לחפש באינטרנט מחירים חסרים'; return; }
+    ov.remove(); openEstimateSheet();
   };
+}
+// ---- web prices: Gemini with Google Search, for items that have no price yet. Runs by itself now and then (each item at most once a month).
+let webPriceLastRun = 0;
+async function lookupWebPrices(force){
+  if(webPriceBusy || !geminiKey()) return { error: !geminiKey() ? 'צריך מפתח Gemini' : '' };
+  let tried = {}; try{ tried = JSON.parse(localStorage.getItem('web_price_tried') || '{}'); }catch(e){}
+  const now = Date.now();
+  const want = [...shoppingList].filter(i=> !boughtItems.has(i) && !priceEntry(i) && (force || !(now - (tried[i] || 0) < 30 * DAY_MS_P))).slice(0, 25);
+  if(!want.length) return { n: 0 };
+  if(!force && now - webPriceLastRun < 10 * 60 * 1000) return { n: 0 };
+  webPriceLastRun = now; webPriceBusy = true; renderShoppingPanel();
+  try{
+    const items = want.map(i=>({ name: i, quantity: qtyOfShopItem(i) || '' }));
+    const prompt = `You help an Israeli family estimate their supermarket bill. Use Google Search to find current typical prices in Israeli supermarkets (שופרסל, רמי לוי, ויקטורי, יוחננוף, אושר עד) for each item below. Pick the most common product and package size for the name (and for the quantity the family wrote, if any).
+Return ONLY a JSON array, one object per item, in this shape:
+[{"name": "<exactly as given>", "price": number (₪), "per": "unit" | "kg" | "l", "pack_size": number | null, "pack_dim": "kg" | "l" | null}]
+- "per": "unit" when the price is for one package / piece (then pack_size + pack_dim give the package size, e.g. milk 1 l → 1, "l"; cheese 200 g → 0.2, "kg"); "kg" for produce / meat sold by weight (then pack_size = the usual weight of one piece in kg, if it makes sense).
+- If you can't find a reasonable price, use null for price.
+Items: ${JSON.stringify(items)}`;
+    const body = { contents: [{ parts: [{ text: prompt }] }], tools: [{ google_search: {} }], generationConfig: { temperature: 0 } };
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(geminiKey())}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if(r.status === 429) return { error: 'הגעתם למכסה החינמית של Gemini לעכשיו. נסו שוב מאוחר יותר.' };
+    if(!r.ok) return { error: 'החיפוש לא הצליח (' + r.status + ').' };
+    const j = await r.json();
+    const text = ((((j.candidates || [])[0] || {}).content || {}).parts || []).map(p=>p.text || '').join('');
+    const arr = JSON.parse((text.match(/\[[\s\S]*\]/) || ['[]'])[0]);
+    let n = 0;
+    (Array.isArray(arr) ? arr : []).forEach(x=>{
+      if(!x || !want.includes(x.name) || !(Number(x.price) > 0)) return;
+      learnPrice(x.name, { p: x.price, per: x.per, size: x.pack_size, sizeDim: x.pack_dim, src: 'web' }); n++;
+    });
+    want.forEach(i=> tried[i] = now);
+    localStorage.setItem('web_price_tried', JSON.stringify(tried));
+    savePriceBook();
+    return { n };
+  }catch(e){ return { error: 'החיפוש לא הצליח. נסו שוב.' }; }
+  finally{ webPriceBusy = false; if(!showingShopOverview()) renderShoppingPanel(); }
 }
 
 // ---- Gemini key (stays on this phone). Uses the key of "מנהל התקציב שלי" too, when it is a Gemini key on this phone. ----
@@ -7317,11 +7426,12 @@ function fileToInline(file){
 async function readReceiptWithGemini(inline, listNames){
   const key = geminiKey();
   const prompt = `This is a shopping receipt from Israel (Hebrew). Read it and return ONLY JSON in this shape:
-{"store": string|null, "date": "YYYY-MM-DD"|null, "total": number|null, "items": [{"name": string, "qty": number, "unit_price": number|null, "line_total": number, "match": string|null}]}
+{"store": string|null, "date": "YYYY-MM-DD"|null, "total": number|null, "items": [{"name": string, "qty": number, "unit_price": number|null, "line_total": number, "per": "unit"|"kg"|"l", "pack_size": number|null, "pack_dim": "kg"|"l"|null, "match": string|null}]}
 Rules:
 - "total" is the final amount paid.
 - One entry per product line. Fold discount lines (הנחה / מבצע, negative amounts) into the product above them (lower its line_total). Skip deposit/bag/payment/VAT lines.
-- "qty" is the count, or the weight in kg for weighed products; "unit_price" is the price per unit or per kg.
+- "qty" is the count, or the weight in kg for weighed products; "unit_price" is the price per package/piece, or per kg for weighed products.
+- "per": "kg" for products sold by weight, otherwise "unit". "pack_size"/"pack_dim": the package size when it is printed or obvious (e.g. "חלב 3% 1 ל'" → 1, "l"; "גבינה לבנה 250 גר'" → 0.25, "kg"), else null.
 - "match": the name from the shopping list below that this product is (e.g. "חלב תנובה 3% 1 ל'" → "חלב", "לחם אחיד פרוס" → "לחם"), copied exactly, or null if none fits. Use each list name at most once.
 Shopping list: ${JSON.stringify(listNames)}`;
   const body = { contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: inline.mime, data: inline.data } }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0 } };
@@ -7409,19 +7519,23 @@ function openReceiptReview(res){
   ov.querySelector('#rrApply').onclick = async ()=>{
     const btn = ov.querySelector('#rrApply'); btn.disabled = true;
     const list = getActiveList();
-    list.prices = list.prices || {};
     let n = 0;
     matched.forEach((x,i)=>{
       if(!ov.querySelector(`[data-m="${i}"]`).checked) return;
       const p = receiptUnitPrice(x);
-      if(p != null) list.prices[x.match] = p;
+      if(p != null){
+        const byWeight = x.per === 'kg';
+        learnPrice(x.match, { p, per: byWeight ? 'kg' : (x.per === 'l' ? 'l' : 'unit'),
+          size: byWeight ? (Number(x.qty) > 0 ? Number(x.qty) : null) : x.pack_size, sizeDim: byWeight ? 'kg' : x.pack_dim, src: 'receipt' });
+        if(list.prices) delete list.prices[x.match];       // the receipt price is newer than one typed into this list
+      }
       boughtItems.add(x.match); n++;
     });
     // keep a short record of the purchase for the monthly spending summary
     list.purchases = Array.isArray(list.purchases) ? list.purchases : [];
     list.purchases.push({ at: Date.now(), date: res.date || new Date().toISOString().slice(0,10), store: res.store || '', total: Math.round(total * 100) / 100, items: res.items.length, by: currentUser ? (currentUser.email || '') : '' });
     if(list.purchases.length > 200) list.purchases = list.purchases.slice(-200);
-    saveShoppingList(); saveBought();
+    savePriceBook(); saveShoppingList(); saveBought();
     let budgetMsg = '';
     if(canBudget && ov.querySelector('#rrBudget').checked){
       try{
