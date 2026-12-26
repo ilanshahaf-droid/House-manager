@@ -1,4 +1,4 @@
-const CACHE_NAME = 'household-app-v78';
+const CACHE_NAME = 'household-app-v79';
 const APP_SHELL = [
   './',
   './index.html',
@@ -10,6 +10,9 @@ const APP_SHELL = [
   './icon-512.png',
   './icon-512-maskable.png',
   './quick-add.html',
+  './quick-add.js',
+  './theme-init.js',
+  './vendor/supabase.js',
   './quickadd-manifest.json',
   './quickadd-icon-192.png',
   './quickadd-icon-512.png',
@@ -19,10 +22,8 @@ const APP_SHELL = [
   './shortcut-fav2.png'
 ];
 
-// Libraries from other sites that the app needs to start (pinned versions — they never change).
-const EXTERNAL = [
-  'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js'
-];
+// All libraries are now served from this site (vendor/), so nothing is loaded from other sites' code servers.
+const EXTERNAL = [];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

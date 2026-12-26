@@ -4796,7 +4796,7 @@ document.addEventListener('pointerdown', (e)=>{
   document.body.dataset.recentTap = '1';
   setTimeout(()=>{ delete document.body.dataset.recentTap; }, 400);
 }, true);
-const APP_VERSION = 'v78';
+const APP_VERSION = 'v79';
 function closeShopAddBar(){
   const bar = document.getElementById('slAddBar');
   if(bar) bar.remove();
@@ -6139,14 +6139,14 @@ async function extractTextFromFile(file){
   const ext = file.name.split('.').pop().toLowerCase();
   const buf = await file.arrayBuffer();
   if(ext === 'docx'){
-    if(!window.mammoth) await loadScript('https://cdn.jsdelivr.net/npm/mammoth@1.7.0/mammoth.browser.min.js');
+    if(!window.mammoth) await loadScript('vendor/mammoth.browser.min.js');
     const result = await window.mammoth.extractRawText({arrayBuffer: buf});
     return result.value;
   }
   if(ext === 'pdf'){
-    if(!window.pdfjsLib) await loadScript('https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js');
-    window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
-    const pdf = await window.pdfjsLib.getDocument({data: buf}).promise;
+    if(!window.pdfjsLib) await loadScript('vendor/pdf.min.js');
+    window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
+    const pdf = await window.pdfjsLib.getDocument({data: buf, isEvalSupported: false}).promise;
     let text = '';
     for(let i=1; i<=pdf.numPages; i++){
       const page = await pdf.getPage(i);
@@ -7364,7 +7364,7 @@ Return ONLY a JSON array, one object per item, in this shape:
 - If you can't find a reasonable price, use null for price.
 Items: ${JSON.stringify(items)}`;
     const body = { contents: [{ parts: [{ text: prompt }] }], tools: [{ google_search: {} }], generationConfig: { temperature: 0 } };
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(geminiKey())}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': geminiKey() }, body: JSON.stringify(body) });
     if(r.status === 429) return { error: 'הגעתם למכסה החינמית של Gemini לעכשיו. נסו שוב מאוחר יותר.' };
     if(!r.ok) return { error: 'החיפוש לא הצליח (' + r.status + ').' };
     const j = await r.json();
@@ -7383,12 +7383,9 @@ Items: ${JSON.stringify(items)}`;
   finally{ webPriceBusy = false; if(!showingShopOverview()) renderShoppingPanel(); }
 }
 
-// ---- Gemini key (stays on this phone). Uses the key of "מנהל התקציב שלי" too, when it is a Gemini key on this phone. ----
+// ---- Gemini key (stays on this phone) ----
 function geminiKey(){
-  const own = localStorage.getItem('btw_gemini_key') || '';
-  if(own) return own;
-  const prov = localStorage.getItem('budgetCoachApiProvider') || 'gemini';
-  return prov === 'gemini' ? (localStorage.getItem('budgetCoachApiKey') || '') : '';
+  return localStorage.getItem('btw_gemini_key') || '';      // this app's own key only (not another app's)
 }
 const GEMINI_MODEL = 'gemini-3.6-flash';
 function askGeminiKey(onSaved){
@@ -7446,7 +7443,7 @@ Shopping list: ${JSON.stringify(listNames)}`;
   const ctrl = new AbortController(); const t = setTimeout(()=>ctrl.abort(), 90000);
   let r;
   try{
-    r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(key)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctrl.signal });
+    r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(body), signal: ctrl.signal });
   }catch(e){ throw new Error(e.name === 'AbortError' ? 'הקריאה לקחה יותר מדי זמן. נסו שוב.' : 'אין חיבור לאינטרנט?'); }
   finally{ clearTimeout(t); }
   if(r.status === 400 || r.status === 401 || r.status === 403){ const j = await r.json().catch(()=>({})); const msg = (j.error && j.error.message) || ''; if(/key/i.test(msg)) { localStorage.removeItem('btw_gemini_key'); throw new Error('המפתח לא תקין. הזינו מפתח חדש.'); } throw new Error('Gemini לא קיבל את הבקשה: ' + msg.slice(0, 120)); }
@@ -7508,7 +7505,6 @@ function openReceiptReview(res){
   });
   const total = Number(res.total) > 0 ? Number(res.total) : res.items.reduce((s,x)=>s + (Number(x.line_total) || 0), 0);
   const dateTxt = res.date ? res.date.split('-').reverse().join('/') : '';
-  const canBudget = !!currentUser;
   const ov = openSheet('rcReview', `
     <div class="sheet-head"><h3>🧾 מה מצאתי בקבלה</h3><button type="button" class="sheet-x" id="rrClose" aria-label="סגירה">×</button></div>
     <div class="rr-head"><b>${escHtml(res.store || 'קנייה')}</b>${dateTxt ? ` · ${dateTxt}` : ''}<span class="rr-total">${fmtPrice(total)}</span></div>
@@ -7519,8 +7515,6 @@ function openReceiptReview(res){
       : `<p class="rc-p">אף פריט מהקבלה לא נמצא ברשימה הזו.</p>`}
     ${other.length ? `<details class="rr-other"><summary>${other.length === 1 ? 'עוד פריט אחד' : 'עוד ' + other.length + ' פריטים'} בקבלה שלא ברשימה</summary>
       ${other.map(x=>`<div class="rr-orow"><span>${escHtml(x.name)}</span><span>${Number(x.line_total) ? fmtPrice(Number(x.line_total)) : ''}</span></div>`).join('')}</details>` : ''}
-    <label class="rr-budget${canBudget ? '' : ' off'}"><input type="checkbox" id="rrBudget" ${canBudget ? '' : 'disabled'}>
-      <span>📊 לשלוח את הקנייה (${fmtPrice(total)}) ל"מנהל התקציב שלי"<small>${canBudget ? 'תופיע שם לאישור, יחד עם עסקאות האשראי. אם שילמתם באשראי, ההודעה מהכרטיס תגיע ממילא, ולכן אחת מהן תסומן כנראית כפולה.' : 'צריך להיות מחוברים לחשבון.'}</small></span></label>
     <div class="is-error" id="rrErr"></div>
     <button type="button" class="is-done" id="rrApply">עדכון הרשימה</button>`);
   ov.querySelector('#rrClose').onclick = ()=> ov.remove();
@@ -7544,20 +7538,9 @@ function openReceiptReview(res){
     list.purchases.push({ at: Date.now(), date: res.date || new Date().toISOString().slice(0,10), store: res.store || '', total: Math.round(total * 100) / 100, items: res.items.length, by: currentUser ? (currentUser.email || '') : '' });
     if(list.purchases.length > 200) list.purchases = list.purchases.slice(-200);
     savePriceBook(); saveShoppingList(); saveBought();
-    let budgetMsg = '';
-    if(canBudget && ov.querySelector('#rrBudget').checked){
-      try{
-        const { error } = await sbClient.from('card_inbox').insert({
-          user_id: currentUser.id, sms_key: 'btw-' + Date.now(), kind: 'purchase', issuer: 'buytheway',
-          tx_date: res.date || new Date().toISOString().slice(0,10), amount: Math.round(total * 100) / 100, currency: 'ILS',
-          merchant: res.store || 'קנייה בסופר', raw: `Buy the way · קבלה · ${res.items.length} פריטים`
-        });
-        budgetMsg = error ? ' · לא הצלחתי לשלוח למנהל התקציב' : ' · נשלח למנהל התקציב';
-      }catch(e){ budgetMsg = ' · לא הצלחתי לשלוח למנהל התקציב'; }
-    }
     ov.remove();
     renderShoppingPanel(); renderTabBadges();
-    showAddedToast(`✓ ${n === 1 ? 'פריט אחד סומן' : n + ' פריטים סומנו'} כנקנו${budgetMsg}`, 3500, true);
+    showAddedToast(`✓ ${n === 1 ? 'פריט אחד סומן' : n + ' פריטים סומנו'} כנקנו`, 3500, true);
   };
 }
 
