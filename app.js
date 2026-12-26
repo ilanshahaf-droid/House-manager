@@ -4796,7 +4796,7 @@ document.addEventListener('pointerdown', (e)=>{
   document.body.dataset.recentTap = '1';
   setTimeout(()=>{ delete document.body.dataset.recentTap; }, 400);
 }, true);
-const APP_VERSION = 'v79';
+const APP_VERSION = 'v80';
 function closeShopAddBar(){
   const bar = document.getElementById('slAddBar');
   if(bar) bar.remove();
@@ -7428,8 +7428,12 @@ function fileToInline(file){
     img.src = url;
   });
 }
-async function readReceiptWithGemini(inline, listNames){
+async function readReceiptWithGemini(inlines, listNames){
+  if(!Array.isArray(inlines)) inlines = [inlines];
   const key = geminiKey();
+  const multi = inlines.length > 1 ? `
+The ${inlines.length} attached images are consecutive parts of ONE long receipt, in order from top to bottom. They may overlap: a line that appears at the bottom of one image and again at the top of the next is the same line — count it once. Combine everything into one receipt.
+` : '';
   const prompt = `This is a shopping receipt from Israel (Hebrew). Read it and return ONLY JSON in this shape:
 {"store": string|null, "date": "YYYY-MM-DD"|null, "total": number|null, "items": [{"name": string, "qty": number, "unit_price": number|null, "line_total": number, "per": "unit"|"kg"|"l", "pack_size": number|null, "pack_dim": "kg"|"l"|null, "match": string|null}]}
 Rules:
@@ -7438,9 +7442,10 @@ Rules:
 - "qty" is the count, or the weight in kg for weighed products; "unit_price" is the price per package/piece, or per kg for weighed products.
 - "per": "kg" for products sold by weight, otherwise "unit". "pack_size"/"pack_dim": the package size when it is printed or obvious (e.g. "חלב 3% 1 ל'" → 1, "l"; "גבינה לבנה 250 גר'" → 0.25, "kg"), else null.
 - "match": the name from the shopping list below that this product is (e.g. "חלב תנובה 3% 1 ל'" → "חלב", "לחם אחיד פרוס" → "לחם"), copied exactly, or null if none fits. Use each list name at most once.
-Shopping list: ${JSON.stringify(listNames)}`;
-  const body = { contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: inline.mime, data: inline.data } }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0 } };
-  const ctrl = new AbortController(); const t = setTimeout(()=>ctrl.abort(), 90000);
+Shopping list: ${JSON.stringify(listNames)}${multi}`;
+  const parts = [{ text: prompt }].concat(inlines.map(x=>({ inline_data: { mime_type: x.mime, data: x.data } })));
+  const body = { contents: [{ parts }], generationConfig: { responseMimeType: 'application/json', temperature: 0 } };
+  const ctrl = new AbortController(); const t = setTimeout(()=>ctrl.abort(), 60000 + 30000 * inlines.length);
   let r;
   try{
     r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(body), signal: ctrl.signal });
@@ -7456,39 +7461,63 @@ Shopping list: ${JSON.stringify(listNames)}`;
   return out;
 }
 
-// ---- the scan flow ----
+// ---- the scan flow: a long receipt can take a few pictures — collect them, then read them together ----
 function openReceiptScan(){
   syncLiveSetsIntoList();
   if(!geminiKey()){ askGeminiKey(openReceiptScan); return; }
+  const shots = [];        // { inline, thumb, pdf }
+  const MAX = 8;
   const ov = openSheet('rcSheet', `
     <div class="sheet-head"><h3>🧾 צילום קבלה</h3><button type="button" class="sheet-x" id="rcClose" aria-label="סגירה">×</button></div>
-    <p class="rc-p">מצלמים את הקבלה (ישרה, מוארת, כולה בתמונה), או בוחרים תמונה / PDF. מה שמופיע ברשימה יסומן כנקנה, והמחירים יישמרו.</p>
+    <p class="rc-p">מצלמים את הקבלה (ישרה ומוארת). קבלה ארוכה? מצלמים אותה בכמה תמונות, מלמעלה למטה, עם קצת חפיפה ביניהן. מה שמופיע ברשימה יסומן כנקנה, והמחירים יישמרו.</p>
+    <div class="rc-shots" id="rcShots"></div>
     <div class="rc-btns">
-      <label class="rc-btn rc-cam">📷 צילום<input type="file" accept="image/*" capture="environment" id="rcCam" hidden></label>
-      <label class="rc-btn">🖼️ תמונה או PDF<input type="file" accept="image/*,application/pdf" id="rcFile" hidden></label>
+      <label class="rc-btn rc-cam" id="rcCamBtn">📷 <span id="rcCamTxt">צילום</span><input type="file" accept="image/*" capture="environment" id="rcCam" hidden></label>
+      <label class="rc-btn" id="rcFileBtn">🖼️ תמונות או PDF<input type="file" accept="image/*,application/pdf" multiple id="rcFile" hidden></label>
     </div>
+    <button type="button" class="is-done rc-read" id="rcRead" hidden>קריאת הקבלה</button>
     <div class="rc-status" id="rcStatus"></div>
-    <p class="rc-small">🛡️ הקבלה נשלחת לקריאה ב-Gemini ולא נשמרת. נשמרים רק שמות, מחירים וסכום.</p>`);
-  ov.querySelector('#rcClose').onclick = ()=> ov.remove();
-  const go = async (file)=>{
-    if(!file) return;
-    const st = ov.querySelector('#rcStatus');
-    st.className = 'rc-status busy'; st.textContent = 'קורא את הקבלה…';
-    ov.querySelectorAll('.rc-btn').forEach(b=>b.classList.add('off'));
+    <p class="rc-small">🛡️ התמונות נשלחות לקריאה ב-Gemini ולא נשמרות. נשמרים רק שמות, מחירים וסכום.</p>`);
+  const $ = id => ov.querySelector('#' + id);
+  $('rcClose').onclick = ()=> ov.remove();
+  const st = $('rcStatus');
+  const paint = ()=>{
+    $('rcShots').innerHTML = shots.map((x,i)=>`<div class="rc-shot">${x.pdf ? '<span class="rc-pdf">PDF</span>' : `<img src="${x.thumb}" alt="">`}<span class="rc-num">${i+1}</span><button type="button" class="rc-del" data-i="${i}" aria-label="הסרת תמונה ${i+1}">×</button></div>`).join('');
+    $('rcShots').querySelectorAll('.rc-del').forEach(b=> b.onclick = ()=>{ shots.splice(+b.dataset.i, 1); paint(); });
+    $('rcCamTxt').textContent = shots.length ? 'עוד תמונה' : 'צילום';
+    $('rcRead').hidden = !shots.length;
+    $('rcRead').textContent = shots.length > 1 ? `קריאת הקבלה (${shots.length} תמונות)` : 'קריאת הקבלה';
+    const full = shots.length >= MAX;
+    $('rcCamBtn').classList.toggle('off', full); $('rcFileBtn').classList.toggle('off', full);
+    if(full){ st.className = 'rc-status'; st.textContent = `אפשר עד ${MAX} תמונות לקבלה אחת.`; }
+  };
+  const add = async (files)=>{
+    st.className = 'rc-status'; st.textContent = '';
+    for(const f of [...files]){
+      if(shots.length >= MAX) break;
+      try{
+        const inline = await fileToInline(f);
+        shots.push({ inline, pdf: inline.mime === 'application/pdf', thumb: inline.mime === 'application/pdf' ? '' : 'data:' + inline.mime + ';base64,' + inline.data });
+      }catch(e){ st.className = 'rc-status err'; st.textContent = e.message || String(e); }
+    }
+    paint();
+  };
+  $('rcCam').onchange = (e)=>{ add(e.target.files); e.target.value = ''; };
+  $('rcFile').onchange = (e)=>{ add(e.target.files); e.target.value = ''; };
+  $('rcRead').onclick = async ()=>{
+    st.className = 'rc-status busy'; st.textContent = shots.length > 1 ? `קורא את הקבלה (${shots.length} תמונות)…` : 'קורא את הקבלה…';
+    ov.querySelectorAll('.rc-btn, .rc-read, .rc-del').forEach(b=>b.classList.add('off')); $('rcRead').disabled = true;
     try{
-      const inline = await fileToInline(file);
-      const res = await readReceiptWithGemini(inline, [...shoppingList]);
-      if(!res.items.length) throw new Error('לא מצאתי פריטים בקבלה. נסו תמונה חדה יותר.');
+      const res = await readReceiptWithGemini(shots.map(x=>x.inline), [...shoppingList]);
+      if(!res.items.length) throw new Error('לא מצאתי פריטים בקבלה. נסו תמונות חדות יותר.');
       ov.remove();
       openReceiptReview(res);
     }catch(e){
       st.className = 'rc-status err'; st.textContent = e.message || String(e);
-      ov.querySelectorAll('.rc-btn').forEach(b=>b.classList.remove('off'));
+      ov.querySelectorAll('.rc-btn, .rc-read, .rc-del').forEach(b=>b.classList.remove('off')); $('rcRead').disabled = false;
       if(!geminiKey()) setTimeout(()=>{ ov.remove(); askGeminiKey(openReceiptScan); }, 1200);
     }
   };
-  ov.querySelector('#rcCam').onchange = (e)=> go(e.target.files[0]);
-  ov.querySelector('#rcFile').onchange = (e)=> go(e.target.files[0]);
 }
 function receiptUnitPrice(x){
   const q = Number(x.qty) > 0 ? Number(x.qty) : 1;
